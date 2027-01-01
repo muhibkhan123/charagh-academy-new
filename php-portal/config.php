@@ -219,9 +219,77 @@ function record_apply_attempt(): void
         ->execute([apply_rate_key(), date('Y-m-d H:i:s')]);
 }
 
+function safe_gallery_path(?string $rel): string
+{
+    $rel = str_replace('\\', '/', trim((string) $rel));
+    if ($rel === '') {
+        return '';
+    }
+    if (preg_match('#^uploads/gallery/[a-zA-Z0-9_-]+\.(jpg|jpeg|png|webp)$#', $rel)) {
+        return $rel;
+    }
+    if (preg_match('#^https?://#i', $rel)) {
+        return $rel;
+    }
+    return '';
+}
+
+function upload_gallery_photo(array $file): ?string
+{
+    if (($file['error'] ?? UPLOAD_ERR_NO_FILE) === UPLOAD_ERR_NO_FILE) {
+        return null;
+    }
+    if (($file['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_OK) {
+        throw new RuntimeException('Image upload failed.');
+    }
+    if ((int) ($file['size'] ?? 0) > 3 * 1024 * 1024) {
+        throw new RuntimeException('Gallery image must be 3 MB or smaller.');
+    }
+    $tmp = (string) ($file['tmp_name'] ?? '');
+    if ($tmp === '' || !is_uploaded_file($tmp)) {
+        throw new RuntimeException('Invalid uploaded image.');
+    }
+    $finfo = new finfo(FILEINFO_MIME_TYPE);
+    $mime = (string) $finfo->file($tmp);
+    $allowed = ['image/jpeg' => 'jpg', 'image/png' => 'png', 'image/webp' => 'webp'];
+    if (!isset($allowed[$mime])) {
+        throw new RuntimeException('Only JPG, PNG, or WebP images are allowed.');
+    }
+    $dir = __DIR__ . '/uploads/gallery';
+    if (!is_dir($dir)) {
+        mkdir($dir, 0750, true);
+    }
+    $filename = bin2hex(random_bytes(12)) . '.' . $allowed[$mime];
+    $dest = $dir . '/' . $filename;
+    if (!move_uploaded_file($tmp, $dest)) {
+        throw new RuntimeException('Could not save gallery image.');
+    }
+    return 'uploads/gallery/' . $filename;
+}
+
+function contact_rate_key(): string
+{
+    $ip = (string) ($_SERVER['REMOTE_ADDR'] ?? 'local');
+    return hash('sha256', 'contact|' . $ip);
+}
+
+function is_contact_limited(): bool
+{
+    $cutoff = date('Y-m-d H:i:s', time() - 3600);
+    $stmt = db()->prepare('SELECT COUNT(*) FROM login_attempts WHERE attempt_key = ? AND attempted_at >= ?');
+    $stmt->execute([contact_rate_key(), $cutoff]);
+    return (int) $stmt->fetchColumn() >= 6;
+}
+
+function record_contact_attempt(): void
+{
+    db()->prepare('INSERT INTO login_attempts (attempt_key, attempted_at) VALUES (?, ?)')
+        ->execute([contact_rate_key(), date('Y-m-d H:i:s')]);
+}
+
 function get_pending_badges(array $user): array
 {
-    $badges = ['inquiries' => 0, 'attendance' => 0, 'fees' => 0, 'assignments' => 0, 'tickets' => 0, 'library' => 0];
+    $badges = ['inquiries' => 0, 'attendance' => 0, 'fees' => 0, 'assignments' => 0, 'tickets' => 0, 'library' => 0, 'cms' => 0];
     if (($user['role'] ?? '') === 'student') {
         return $badges;
     }
@@ -248,6 +316,7 @@ function get_pending_badges(array $user): array
         $ls = $pdo->prepare("SELECT COUNT(*) FROM library_issues WHERE status = 'Issued' AND due_date < ?");
         $ls->execute([$today]);
         $badges['library'] = (int) $ls->fetchColumn();
+        $badges['cms'] = (int) $pdo->query("SELECT COUNT(*) FROM cms_messages WHERE status = 'New'")->fetchColumn();
     } catch (Throwable) {
         // Ignore if tables not initialized yet
     }

@@ -354,6 +354,69 @@ function ensure_schema(): void
             remark_date VARCHAR(20) NOT NULL,
             author VARCHAR(120) NOT NULL
         )",
+        "CREATE TABLE IF NOT EXISTS cms_pages (
+            id {$autoInc},
+            slug VARCHAR(120) NOT NULL UNIQUE,
+            title VARCHAR(180) NOT NULL,
+            subtitle VARCHAR(240) DEFAULT '',
+            body TEXT NOT NULL,
+            cta_label VARCHAR(80) DEFAULT '',
+            cta_url VARCHAR(240) DEFAULT '',
+            meta_description VARCHAR(260) DEFAULT '',
+            published INT NOT NULL DEFAULT 1,
+            sort_order INT NOT NULL DEFAULT 0,
+            updated_at VARCHAR(30) NOT NULL
+        )",
+        "CREATE TABLE IF NOT EXISTS cms_testimonials (
+            id {$autoInc},
+            student_name VARCHAR(120) NOT NULL,
+            course VARCHAR(120) DEFAULT '',
+            rating INT NOT NULL DEFAULT 5,
+            quote TEXT NOT NULL,
+            approved INT NOT NULL DEFAULT 1,
+            sort_order INT NOT NULL DEFAULT 0,
+            created_date VARCHAR(20) NOT NULL
+        )",
+        "CREATE TABLE IF NOT EXISTS cms_faqs (
+            id {$autoInc},
+            question VARCHAR(260) NOT NULL,
+            answer TEXT NOT NULL,
+            category VARCHAR(80) NOT NULL DEFAULT 'General',
+            published INT NOT NULL DEFAULT 1,
+            sort_order INT NOT NULL DEFAULT 0
+        )",
+        "CREATE TABLE IF NOT EXISTS cms_gallery (
+            id {$autoInc},
+            title VARCHAR(160) NOT NULL,
+            caption VARCHAR(260) DEFAULT '',
+            image_path VARCHAR(300) NOT NULL,
+            category VARCHAR(80) NOT NULL DEFAULT 'Campus',
+            published INT NOT NULL DEFAULT 1,
+            sort_order INT NOT NULL DEFAULT 0,
+            created_date VARCHAR(20) NOT NULL
+        )",
+        "CREATE TABLE IF NOT EXISTS cms_messages (
+            id {$autoInc},
+            name VARCHAR(120) NOT NULL,
+            phone VARCHAR(40) DEFAULT '',
+            email VARCHAR(160) DEFAULT '',
+            subject VARCHAR(180) DEFAULT '',
+            message TEXT NOT NULL,
+            status VARCHAR(20) NOT NULL DEFAULT 'New',
+            created_at VARCHAR(30) NOT NULL
+        )",
+        "CREATE TABLE IF NOT EXISTS kiosk_slides (
+            id {$autoInc},
+            title VARCHAR(180) NOT NULL,
+            body TEXT NOT NULL,
+            slide_type VARCHAR(40) NOT NULL DEFAULT 'Announcement',
+            accent_color VARCHAR(20) NOT NULL DEFAULT 'navy',
+            duration_sec INT NOT NULL DEFAULT 10,
+            active INT NOT NULL DEFAULT 1,
+            sort_order INT NOT NULL DEFAULT 0,
+            start_date VARCHAR(20) DEFAULT '',
+            end_date VARCHAR(20) DEFAULT ''
+        )",
     ];
 
     foreach ($queries as $sql) {
@@ -511,5 +574,48 @@ function seed_sample_data(): void
         $as = $pdo->prepare('INSERT INTO assets (asset_tag, name, category, location, condition_status, purchase_date, cost, assigned_to, notes) VALUES (?,?,?,?,?,?,?,?,?)');
         $as->execute(['TCA-PC-001', 'Desktop Workstation Core i5', 'Electronics', 'Lab 1', 'Good', $today, 65000, 'Sir Kamran', '16GB RAM, 512GB SSD']);
         $as->execute(['TCA-PRJ-001', 'HD Multimedia Projector', 'Electronics', 'Room A', 'Good', $today, 48000, 'Ms. Sana', 'Ceiling mounted']);
+    }
+
+    if ((int) $pdo->query('SELECT COUNT(*) FROM cms_pages')->fetchColumn() === 0) {
+        $pg = $pdo->prepare('INSERT INTO cms_pages (slug, title, subtitle, body, cta_label, cta_url, meta_description, published, sort_order, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)');
+        $pg->execute([
+            'about',
+            'About Our Academy',
+            'Empowering learners with practical English fluency & modern computing skills',
+            "The Charagh Academy delivers hands-on career training led by experienced instructors.\n\nOur small batch sizes, modern computer labs, weekly spoken-English sessions, and verified digital certificates ensure every graduate leaves confident and job-ready.",
+            'Apply for Admission',
+            'apply.php',
+            'Learn about The Charagh Academy courses, mission, and faculty.',
+            1, 1, date('Y-m-d H:i:s'),
+        ]);
+        $pg->execute([
+            'scholarships',
+            'Scholarships & Discounts',
+            'Merit and sibling fee assistance programs',
+            "We offer merit-based fee concessions for top-performing applicants as well as sibling discounts for enrolled families.\n\nContact our admissions office during campus hours for eligibility details and application deadlines.",
+            'Contact Admissions',
+            'website.php#contact',
+            'Scholarship and tuition assistance information.',
+            1, 2, date('Y-m-d H:i:s'),
+        ]);
+    }
+
+    if ((int) $pdo->query('SELECT COUNT(*) FROM cms_testimonials')->fetchColumn() === 0) {
+        $tm = $pdo->prepare('INSERT INTO cms_testimonials (student_name, course, rating, quote, approved, sort_order, created_date) VALUES (?,?,?,?,?,?,?)');
+        $tm->execute(['Hassan Ali', 'English Language', 5, 'Within 3 months my confidence in speaking and interviews improved dramatically.', 1, 1, $today]);
+        $tm->execute(['Fatima Zahra', 'Computer Science', 5, 'The practical lab classes and helpful faculty made learning web basics effortless.', 1, 2, $today]);
+    }
+
+    if ((int) $pdo->query('SELECT COUNT(*) FROM cms_faqs')->fetchColumn() === 0) {
+        $fq = $pdo->prepare('INSERT INTO cms_faqs (question, answer, category, published, sort_order) VALUES (?,?,?,?,?)');
+        $fq->execute(['How do I apply for admission?', 'Click Apply Online, fill in your preferred course and batch, and our admissions team will contact you to complete enrollment.', 'Admissions', 1, 1]);
+        $fq->execute(['Are certificates verifiable online?', 'Yes! Every graduate receives a serial-tracked certificate verifiable 24/7 on our public Verification Portal.', 'Certificates', 1, 2]);
+        $fq->execute(['Do you offer flexible batch timings?', 'Yes, we offer Morning, Afternoon, Evening, and Weekend batches for most language and IT courses.', 'Schedules', 1, 3]);
+    }
+
+    if ((int) $pdo->query('SELECT COUNT(*) FROM kiosk_slides')->fetchColumn() === 0) {
+        $ks = $pdo->prepare('INSERT INTO kiosk_slides (title, body, slide_type, accent_color, duration_sec, active, sort_order, start_date, end_date) VALUES (?,?,?,?,?,?,?,?,?)');
+        $ks->execute(['Admissions Open — New Term', 'Morning, Afternoon & Evening batches available for English Language, Computer Science & Graphic Design.', 'Announcement', 'gold', 10, 1, 1, '', '']);
+        $ks->execute(['Verify Your Certificate Online', 'Visit our public Verification Portal anytime using your official TCA-CERT serial number.', 'Highlight', 'navy', 8, 1, 2, '', '']);
     }
 }

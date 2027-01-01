@@ -6,6 +6,7 @@ require_once __DIR__ . '/views_main.php';
 require_once __DIR__ . '/views_ops.php';
 require_once __DIR__ . '/views_adv.php';
 require_once __DIR__ . '/views_ent.php';
+require_once __DIR__ . '/views_cms.php';
 
 handle_ajax_get();
 handle_export_get();
@@ -45,6 +46,8 @@ if ($user) {
         $navItems[] = ['assets', 'Assets / Labs'];
         if (has_perm($user, 'noticesRead')) $navItems[] = ['calendar', 'Calendar'];
         if (has_perm($user, 'noticesRead')) $navItems[] = ['notices', 'Notice Board'];
+        if (has_perm($user, 'noticesRead')) $navItems[] = ['cms', 'Website CMS'];
+        if (has_perm($user, 'noticesRead')) $navItems[] = ['kiosk_mgr', 'Kiosk Manager'];
         if (has_perm($user, 'reportsRead')) $navItems[] = ['reports', 'Reports'];
         if ($user['role'] === 'super_admin') {
             $navItems[] = ['settings', 'Settings'];
@@ -269,8 +272,10 @@ if ($user) {
         <button type="submit" class="btn btn-primary" style="justify-content:center;padding:11px">Sign In</button>
       </form>
       <p class="muted xs center" style="margin-top:14px">
+        <a href="website.php" class="link-sm">Live Website</a> &nbsp;·&nbsp;
         <a href="apply.php" class="link-sm">Apply Online</a> &nbsp;·&nbsp;
-        <a href="verify.php" class="link-sm">Verify Certificate</a>
+        <a href="verify.php" class="link-sm">Verify Certificate</a> &nbsp;·&nbsp;
+        <a href="kiosk.php" class="link-sm">Campus Kiosk</a>
       </p>
       <p class="muted xs center" style="margin-top:6px">PHP 8+ Complete Edition · SQLite / MySQL PDO</p>
     </div>
@@ -383,6 +388,14 @@ if ($user) {
               break;
           case 'notices':
               if (has_perm($user, 'noticesRead')) render_notices($user);
+              else echo '<div class="card muted">Permission required.</div>';
+              break;
+          case 'cms':
+              if (has_perm($user, 'noticesRead')) render_cms($user);
+              else echo '<div class="card muted">Permission required.</div>';
+              break;
+          case 'kiosk_mgr':
+              if (has_perm($user, 'noticesRead')) render_kiosk_mgr($user);
               else echo '<div class="card muted">Permission required.</div>';
               break;
           case 'reports':

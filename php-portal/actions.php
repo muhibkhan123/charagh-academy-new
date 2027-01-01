@@ -107,7 +107,8 @@ function handle_export_get(): void
             'recurring_expenses', 'mcq_bank', 'tests', 'test_results', 'transactions',
             'notices', 'leave_requests', 'certificate_issues', 'calendar_events',
             'tickets', 'ticket_messages', 'library_books', 'library_issues',
-            'assets', 'student_remarks', 'audit_logs',
+            'assets', 'student_remarks', 'cms_pages', 'cms_testimonials',
+            'cms_faqs', 'cms_gallery', 'cms_messages', 'kiosk_slides', 'audit_logs',
         ];
         $payload = ['backupDate' => date('c')];
         foreach ($tables as $t) {
@@ -1174,6 +1175,12 @@ function handle_post_action(): void
             'library_issues' => ['id', 'book_id', 'student_id', 'issue_date', 'due_date', 'return_date', 'late_fee', 'status', 'issued_by'],
             'assets' => ['id', 'asset_tag', 'name', 'category', 'location', 'condition_status', 'purchase_date', 'cost', 'assigned_to', 'notes'],
             'student_remarks' => ['id', 'student_id', 'remark_type', 'title', 'details', 'remark_date', 'author'],
+            'cms_pages' => ['id', 'slug', 'title', 'subtitle', 'body', 'cta_label', 'cta_url', 'meta_description', 'published', 'sort_order', 'updated_at'],
+            'cms_testimonials' => ['id', 'student_name', 'course', 'rating', 'quote', 'approved', 'sort_order', 'created_date'],
+            'cms_faqs' => ['id', 'question', 'answer', 'category', 'published', 'sort_order'],
+            'cms_gallery' => ['id', 'title', 'caption', 'image_path', 'category', 'published', 'sort_order', 'created_date'],
+            'cms_messages' => ['id', 'name', 'phone', 'email', 'subject', 'message', 'status', 'created_at'],
+            'kiosk_slides' => ['id', 'title', 'body', 'slide_type', 'accent_color', 'duration_sec', 'active', 'sort_order', 'start_date', 'end_date'],
             'audit_logs' => ['id', 'action', 'actor', 'log_time', 'log_type'],
         ];
         $restoredTables = 0;
@@ -1704,6 +1711,302 @@ function handle_post_action(): void
         log_activity("Maintenance pruned {$s1->rowCount()} rate-limit rows & {$s2->rowCount()} old audit logs.", 'info');
         flash("Database cleaned: removed {$s1->rowCount()} old rate-limit rows and {$s2->rowCount()} logs older than 90 days.", 'success');
         redirect('index.php?tab=settings&sub=backup');
+    }
+
+    // --- PUBLIC WEBSITE CMS & KIOSK MANAGER ---
+    $upsertSetting = static function (string $key, string $val) use ($pdo): void {
+        $sql = $pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql'
+            ? 'REPLACE INTO settings (setting_key, setting_value) VALUES (?, ?)'
+            : 'INSERT OR REPLACE INTO settings (setting_key, setting_value) VALUES (?, ?)';
+        $pdo->prepare($sql)->execute([$key, $val]);
+    };
+
+    if ($action === 'save_cms_settings' && $user['role'] !== 'student') {
+        require_perm('noticesWrite');
+        $keys = [
+            'site_hero_title', 'site_hero_subtitle', 'site_hero_cta',
+            'site_about', 'site_stats_students', 'site_stats_courses',
+            'site_stats_rate', 'site_facebook', 'site_whatsapp',
+            'site_map_url', 'site_hours', 'site_announcement',
+        ];
+        foreach ($keys as $k) {
+            $v = trim((string) ($_POST[$k] ?? ''));
+            if (in_array($k, ['site_facebook', 'site_map_url'], true) && $v !== '') {
+                $v = safe_url($v);
+            }
+            $upsertSetting($k, $v);
+        }
+        $theme = in_array($_POST['site_theme'] ?? 'navy', ['navy', 'emerald', 'charcoal'], true) ? $_POST['site_theme'] : 'navy';
+        $upsertSetting('site_theme', $theme);
+        $upsertSetting('site_published', !empty($_POST['site_published']) ? '1' : '0');
+        log_activity('Updated public website CMS settings.', 'info');
+        flash('Public website settings saved.', 'success');
+        redirect('index.php?tab=cms&sub=site');
+    }
+
+    if ($action === 'save_cms_page' && $user['role'] !== 'student') {
+        require_perm('noticesWrite');
+        $id = (int) ($_POST['id'] ?? 0);
+        $title = trim((string) ($_POST['title'] ?? ''));
+        $rawSlug = trim((string) ($_POST['slug'] ?? ''));
+        $slug = strtolower(trim((string) preg_replace('/[^a-z0-9-]+/', '-', $rawSlug !== '' ? $rawSlug : $title), '-'));
+        $subtitle = trim((string) ($_POST['subtitle'] ?? ''));
+        $body = trim((string) ($_POST['body'] ?? ''));
+        $ctaLabel = trim((string) ($_POST['cta_label'] ?? ''));
+        $ctaUrl = trim((string) ($_POST['cta_url'] ?? ''));
+        if ($ctaUrl !== '' && !preg_match('#^(https?://|/|apply\.php|website\.php|verify\.php|kiosk\.php|index\.php)#i', $ctaUrl)) {
+            $ctaUrl = '';
+        }
+        $metaDesc = trim((string) ($_POST['meta_description'] ?? ''));
+        $published = !empty($_POST['published']) ? 1 : 0;
+        $sortOrder = (int) ($_POST['sort_order'] ?? 0);
+        if ($title === '' || $slug === '' || $body === '') {
+            flash('Page title, slug, and content are required.', 'warning');
+            redirect('index.php?tab=cms&sub=pages');
+        }
+        try {
+            if ($id > 0) {
+                $pdo->prepare('UPDATE cms_pages SET slug=?, title=?, subtitle=?, body=?, cta_label=?, cta_url=?, meta_description=?, published=?, sort_order=?, updated_at=? WHERE id=?')
+                    ->execute([$slug, $title, $subtitle, $body, $ctaLabel, $ctaUrl, $metaDesc, $published, $sortOrder, date('Y-m-d H:i:s'), $id]);
+                flash("CMS page \"{$title}\" updated.", 'success');
+            } else {
+                $pdo->prepare('INSERT INTO cms_pages (slug, title, subtitle, body, cta_label, cta_url, meta_description, published, sort_order, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)')
+                    ->execute([$slug, $title, $subtitle, $body, $ctaLabel, $ctaUrl, $metaDesc, $published, $sortOrder, date('Y-m-d H:i:s')]);
+                flash("CMS page \"{$title}\" created.", 'success');
+            }
+        } catch (Throwable) {
+            flash('Page slug must be unique.', 'error');
+        }
+        redirect('index.php?tab=cms&sub=pages');
+    }
+
+    if ($action === 'delete_cms_page' && $user['role'] !== 'student') {
+        require_perm('noticesWrite');
+        $pdo->prepare('DELETE FROM cms_pages WHERE id = ?')->execute([(int) ($_POST['id'] ?? 0)]);
+        flash('Page deleted.', 'info');
+        redirect('index.php?tab=cms&sub=pages');
+    }
+
+    if ($action === 'save_cms_testimonial' && $user['role'] !== 'student') {
+        require_perm('noticesWrite');
+        $id = (int) ($_POST['id'] ?? 0);
+        $name = trim((string) ($_POST['student_name'] ?? ''));
+        $course = trim((string) ($_POST['course'] ?? ''));
+        $rating = max(1, min(5, (int) ($_POST['rating'] ?? 5)));
+        $quote = trim((string) ($_POST['quote'] ?? ''));
+        $approved = !empty($_POST['approved']) ? 1 : 0;
+        $sortOrder = (int) ($_POST['sort_order'] ?? 0);
+        if ($name === '' || $quote === '') {
+            flash('Student name and quote are required.', 'warning');
+            redirect('index.php?tab=cms&sub=testimonials');
+        }
+        if ($id > 0) {
+            $pdo->prepare('UPDATE cms_testimonials SET student_name=?, course=?, rating=?, quote=?, approved=?, sort_order=? WHERE id=?')
+                ->execute([$name, $course, $rating, $quote, $approved, $sortOrder, $id]);
+            flash('Testimonial updated.', 'success');
+        } else {
+            $pdo->prepare('INSERT INTO cms_testimonials (student_name, course, rating, quote, approved, sort_order, created_date) VALUES (?,?,?,?,?,?,?)')
+                ->execute([$name, $course, $rating, $quote, $approved, $sortOrder, today_iso()]);
+            flash('Testimonial added.', 'success');
+        }
+        redirect('index.php?tab=cms&sub=testimonials');
+    }
+
+    if ($action === 'toggle_testimonial_approved' && $user['role'] !== 'student') {
+        require_perm('noticesWrite');
+        $pdo->prepare('UPDATE cms_testimonials SET approved = CASE WHEN approved = 1 THEN 0 ELSE 1 END WHERE id = ?')->execute([(int) ($_POST['id'] ?? 0)]);
+        flash('Testimonial visibility updated.', 'info');
+        redirect('index.php?tab=cms&sub=testimonials');
+    }
+
+    if ($action === 'delete_cms_testimonial' && $user['role'] !== 'student') {
+        require_perm('noticesWrite');
+        $pdo->prepare('DELETE FROM cms_testimonials WHERE id = ?')->execute([(int) ($_POST['id'] ?? 0)]);
+        flash('Testimonial deleted.', 'info');
+        redirect('index.php?tab=cms&sub=testimonials');
+    }
+
+    if ($action === 'save_cms_faq' && $user['role'] !== 'student') {
+        require_perm('noticesWrite');
+        $id = (int) ($_POST['id'] ?? 0);
+        $q = trim((string) ($_POST['question'] ?? ''));
+        $a = trim((string) ($_POST['answer'] ?? ''));
+        $cat = trim((string) ($_POST['category'] ?? 'General'));
+        $pub = !empty($_POST['published']) ? 1 : 0;
+        $sort = (int) ($_POST['sort_order'] ?? 0);
+        if ($q === '' || $a === '') {
+            flash('Question and answer are required.', 'warning');
+            redirect('index.php?tab=cms&sub=faqs');
+        }
+        if ($id > 0) {
+            $pdo->prepare('UPDATE cms_faqs SET question=?, answer=?, category=?, published=?, sort_order=? WHERE id=?')
+                ->execute([$q, $a, $cat, $pub, $sort, $id]);
+            flash('FAQ updated.', 'success');
+        } else {
+            $pdo->prepare('INSERT INTO cms_faqs (question, answer, category, published, sort_order) VALUES (?,?,?,?,?)')
+                ->execute([$q, $a, $cat, $pub, $sort]);
+            flash('FAQ added.', 'success');
+        }
+        redirect('index.php?tab=cms&sub=faqs');
+    }
+
+    if ($action === 'delete_cms_faq' && $user['role'] !== 'student') {
+        require_perm('noticesWrite');
+        $pdo->prepare('DELETE FROM cms_faqs WHERE id = ?')->execute([(int) ($_POST['id'] ?? 0)]);
+        flash('FAQ deleted.', 'info');
+        redirect('index.php?tab=cms&sub=faqs');
+    }
+
+    if ($action === 'save_cms_gallery' && $user['role'] !== 'student') {
+        require_perm('noticesWrite');
+        $title = trim((string) ($_POST['title'] ?? ''));
+        $caption = trim((string) ($_POST['caption'] ?? ''));
+        $cat = trim((string) ($_POST['category'] ?? 'Campus'));
+        $pub = !empty($_POST['published']) ? 1 : 0;
+        $sort = (int) ($_POST['sort_order'] ?? 0);
+        $imgPath = safe_url((string) ($_POST['image_url'] ?? ''));
+        if (!empty($_FILES['image_file']) && ($_FILES['image_file']['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_NO_FILE) {
+            try {
+                $uploaded = upload_gallery_photo($_FILES['image_file']);
+                if ($uploaded !== null) {
+                    $imgPath = $uploaded;
+                }
+            } catch (Throwable $ex) {
+                flash($ex->getMessage(), 'error');
+                redirect('index.php?tab=cms&sub=gallery');
+            }
+        }
+        if ($title === '' || $imgPath === '') {
+            flash('Title and either an uploaded image or valid HTTPS image URL are required.', 'warning');
+            redirect('index.php?tab=cms&sub=gallery');
+        }
+        $pdo->prepare('INSERT INTO cms_gallery (title, caption, image_path, category, published, sort_order, created_date) VALUES (?,?,?,?,?,?,?)')
+            ->execute([$title, $caption, $imgPath, $cat, $pub, $sort, today_iso()]);
+        flash('Gallery item added.', 'success');
+        redirect('index.php?tab=cms&sub=gallery');
+    }
+
+    if ($action === 'toggle_gallery_published' && $user['role'] !== 'student') {
+        require_perm('noticesWrite');
+        $pdo->prepare('UPDATE cms_gallery SET published = CASE WHEN published = 1 THEN 0 ELSE 1 END WHERE id = ?')->execute([(int) ($_POST['id'] ?? 0)]);
+        flash('Gallery visibility updated.', 'info');
+        redirect('index.php?tab=cms&sub=gallery');
+    }
+
+    if ($action === 'delete_cms_gallery' && $user['role'] !== 'student') {
+        require_perm('noticesWrite');
+        $id = (int) ($_POST['id'] ?? 0);
+        $stmt = $pdo->prepare('SELECT image_path FROM cms_gallery WHERE id = ?');
+        $stmt->execute([$id]);
+        $path = (string) $stmt->fetchColumn();
+        if ($path !== '' && str_starts_with($path, 'uploads/gallery/')) {
+            $safe = safe_gallery_path($path);
+            $full = __DIR__ . '/' . $safe;
+            if ($safe !== '' && is_file($full)) {
+                @unlink($full);
+            }
+        }
+        $pdo->prepare('DELETE FROM cms_gallery WHERE id = ?')->execute([$id]);
+        flash('Gallery item deleted.', 'info');
+        redirect('index.php?tab=cms&sub=gallery');
+    }
+
+    if ($action === 'mark_cms_message' && $user['role'] !== 'student') {
+        require_perm('noticesWrite');
+        $id = (int) ($_POST['id'] ?? 0);
+        $status = in_array($_POST['status'] ?? 'Read', ['New', 'Read', 'Replied'], true) ? $_POST['status'] : 'Read';
+        $pdo->prepare('UPDATE cms_messages SET status = ? WHERE id = ?')->execute([$status, $id]);
+        flash("Message marked {$status}.", 'info');
+        redirect('index.php?tab=cms&sub=messages');
+    }
+
+    if ($action === 'convert_cms_message_to_inquiry' && $user['role'] !== 'student') {
+        require_perm('inquiriesWrite');
+        $id = (int) ($_POST['id'] ?? 0);
+        $stmt = $pdo->prepare('SELECT * FROM cms_messages WHERE id = ?');
+        $stmt->execute([$id]);
+        $m = $stmt->fetch();
+        if ($m) {
+            $defaultCourse = (string) ($pdo->query('SELECT name FROM courses ORDER BY name ASC LIMIT 1')->fetchColumn() ?: 'English Language');
+            $today = today_iso();
+            $pdo->prepare('INSERT INTO inquiries (name, phone, email, course, source, status, follow_up_date, created_date, notes, assigned_to) VALUES (?,?,?,?,?,?,?,?,?,?)')
+                ->execute([$m['name'], $m['phone'] ?: 'N/A', $m['email'], $defaultCourse, 'Website', 'New', $today, $today, trim(($m['subject'] ? $m['subject'] . ' — ' : '') . $m['message']), $user['name']]);
+            $pdo->prepare("UPDATE cms_messages SET status = 'Replied' WHERE id = ?")->execute([$id]);
+            flash("Converted message from {$m['name']} into an Admissions inquiry.", 'success');
+        }
+        redirect('index.php?tab=cms&sub=messages');
+    }
+
+    if ($action === 'delete_cms_message' && $user['role'] !== 'student') {
+        require_perm('noticesWrite');
+        $pdo->prepare('DELETE FROM cms_messages WHERE id = ?')->execute([(int) ($_POST['id'] ?? 0)]);
+        flash('Message deleted.', 'info');
+        redirect('index.php?tab=cms&sub=messages');
+    }
+
+    if ($action === 'save_kiosk_settings' && $user['role'] !== 'student') {
+        require_perm('noticesWrite');
+        $upsertSetting('kiosk_enabled', !empty($_POST['kiosk_enabled']) ? '1' : '0');
+        $upsertSetting('kiosk_checkin_enabled', !empty($_POST['kiosk_checkin_enabled']) ? '1' : '0');
+        $upsertSetting('kiosk_ticker', trim((string) ($_POST['kiosk_ticker'] ?? '')));
+        $upsertSetting('kiosk_refresh_sec', (string) max(15, min(600, (int) ($_POST['kiosk_refresh_sec'] ?? 60))));
+        $upsertSetting('kiosk_theme', ($_POST['kiosk_theme'] ?? 'dark') === 'light' ? 'light' : 'dark');
+        $upsertSetting('kiosk_late_time', preg_match('/^\d{2}:\d{2}$/', (string) ($_POST['kiosk_late_time'] ?? '')) ? (string) $_POST['kiosk_late_time'] : '09:30');
+        $pin = trim((string) ($_POST['kiosk_pin'] ?? ''));
+        if (!empty($_POST['clear_kiosk_pin'])) {
+            $upsertSetting('kiosk_pin_hash', '');
+        } elseif ($pin !== '') {
+            if (strlen($pin) < 4) {
+                flash('Kiosk PIN must be at least 4 characters.', 'warning');
+                redirect('index.php?tab=kiosk_mgr&sub=settings');
+            }
+            $upsertSetting('kiosk_pin_hash', password_hash($pin, PASSWORD_DEFAULT));
+        }
+        log_activity('Updated Kiosk Manager settings.', 'info');
+        flash('Kiosk settings saved.', 'success');
+        redirect('index.php?tab=kiosk_mgr&sub=settings');
+    }
+
+    if ($action === 'save_kiosk_slide' && $user['role'] !== 'student') {
+        require_perm('noticesWrite');
+        $id = (int) ($_POST['id'] ?? 0);
+        $title = trim((string) ($_POST['title'] ?? ''));
+        $body = trim((string) ($_POST['body'] ?? ''));
+        $type = in_array($_POST['slide_type'] ?? 'Announcement', ['Announcement', 'Highlight', 'Course', 'Event', 'Quote'], true) ? $_POST['slide_type'] : 'Announcement';
+        $accent = in_array($_POST['accent_color'] ?? 'navy', ['navy', 'gold', 'green', 'red'], true) ? $_POST['accent_color'] : 'navy';
+        $dur = max(5, min(120, (int) ($_POST['duration_sec'] ?? 10)));
+        $active = !empty($_POST['active']) ? 1 : 0;
+        $sort = (int) ($_POST['sort_order'] ?? 0);
+        $sDate = preg_match('/^\d{4}-\d{2}-\d{2}$/', (string) ($_POST['start_date'] ?? '')) ? (string) $_POST['start_date'] : '';
+        $eDate = preg_match('/^\d{4}-\d{2}-\d{2}$/', (string) ($_POST['end_date'] ?? '')) ? (string) $_POST['end_date'] : '';
+        if ($title === '' || $body === '') {
+            flash('Slide title and body are required.', 'warning');
+            redirect('index.php?tab=kiosk_mgr');
+        }
+        if ($id > 0) {
+            $pdo->prepare('UPDATE kiosk_slides SET title=?, body=?, slide_type=?, accent_color=?, duration_sec=?, active=?, sort_order=?, start_date=?, end_date=? WHERE id=?')
+                ->execute([$title, $body, $type, $accent, $dur, $active, $sort, $sDate, $eDate, $id]);
+            flash('Kiosk slide updated.', 'success');
+        } else {
+            $pdo->prepare('INSERT INTO kiosk_slides (title, body, slide_type, accent_color, duration_sec, active, sort_order, start_date, end_date) VALUES (?,?,?,?,?,?,?,?,?)')
+                ->execute([$title, $body, $type, $accent, $dur, $active, $sort, $sDate, $eDate]);
+            flash('Kiosk slide created.', 'success');
+        }
+        redirect('index.php?tab=kiosk_mgr');
+    }
+
+    if ($action === 'toggle_kiosk_slide' && $user['role'] !== 'student') {
+        require_perm('noticesWrite');
+        $pdo->prepare('UPDATE kiosk_slides SET active = CASE WHEN active = 1 THEN 0 ELSE 1 END WHERE id = ?')->execute([(int) ($_POST['id'] ?? 0)]);
+        flash('Slide status updated.', 'info');
+        redirect('index.php?tab=kiosk_mgr');
+    }
+
+    if ($action === 'delete_kiosk_slide' && $user['role'] !== 'student') {
+        require_perm('noticesWrite');
+        $pdo->prepare('DELETE FROM kiosk_slides WHERE id = ?')->execute([(int) ($_POST['id'] ?? 0)]);
+        flash('Kiosk slide deleted.', 'info');
+        redirect('index.php?tab=kiosk_mgr');
     }
 
     flash('Action completed.', 'info');
