@@ -11,29 +11,44 @@ function render_dashboard(array $user): void
     $activeCount = 0;
     $totalArrears = 0.0;
     $defaulters = [];
+    $courseCounts = [];
     foreach ($students as $s) {
         if ($s['status'] === 'Active') {
             $activeCount++;
         }
+        $cat = (string) $s['category'];
+        $courseCounts[$cat] = ($courseCounts[$cat] ?? 0) + 1;
         $arr = student_arrears($s);
         if ($arr > 0) {
             $totalArrears += $arr;
             $defaulters[] = ['student' => $s, 'arrears' => $arr];
         }
     }
+    arsort($courseCounts);
     usort($defaulters, static fn($a, $b) => $b['arrears'] <=> $a['arrears']);
 
     $monthIncome = 0.0;
     $monthExpense = 0.0;
+    $chartMonths = [];
     if (has_perm($user, 'viewRevenue')) {
         $txStmt = $pdo->prepare('SELECT tx_type, SUM(amount) AS total FROM transactions WHERE tx_date LIKE ? GROUP BY tx_type');
         $txStmt->execute([$month . '%']);
         foreach ($txStmt->fetchAll() as $row) {
-            if ($row['tx_type'] === 'income') {
-                $monthIncome = (float) $row['total'];
-            } else {
-                $monthExpense = (float) $row['total'];
+            if ($row['tx_type'] === 'income') $monthIncome = (float) $row['total'];
+            else $monthExpense = (float) $row['total'];
+        }
+        // Build 6-month pure-CSS bar chart series
+        for ($i = 5; $i >= 0; $i--) {
+            $m = date('Y-m', strtotime("-{$i} months"));
+            $label = date('M', strtotime($m . '-01'));
+            $ms = $pdo->prepare('SELECT tx_type, SUM(amount) AS total FROM transactions WHERE tx_date LIKE ? GROUP BY tx_type');
+            $ms->execute([$m . '%']);
+            $inc = 0.0; $exp = 0.0;
+            foreach ($ms->fetchAll() as $mr) {
+                if ($mr['tx_type'] === 'income') $inc = (float) $mr['total'];
+                else $exp = (float) $mr['total'];
             }
+            $chartMonths[] = ['label' => $label, 'income' => $inc, 'expense' => $exp];
         }
     }
 
@@ -45,19 +60,17 @@ function render_dashboard(array $user): void
     $overdueInstStmt->execute([$today]);
     $overdueInst = (int) $overdueInstStmt->fetchColumn();
 
+    $pendingSubs = (int) $pdo->query("SELECT COUNT(*) FROM submissions WHERE status = 'Submitted'")->fetchColumn();
+
     $attStmt = $pdo->prepare('SELECT status, COUNT(*) AS cnt FROM attendance WHERE att_date = ? GROUP BY status');
     $attStmt->execute([$today]);
-    $attPresent = 0;
-    $attTotal = 0;
+    $attPresent = 0; $attTotal = 0;
     foreach ($attStmt->fetchAll() as $r) {
         $attTotal += (int) $r['cnt'];
-        if (in_array($r['status'], ['Present', 'Late'], true)) {
-            $attPresent += (int) $r['cnt'];
-        }
+        if (in_array($r['status'], ['Present', 'Late'], true)) $attPresent += (int) $r['cnt'];
     }
     $attPct = $attTotal > 0 ? round(($attPresent / $attTotal) * 100) : 0;
 
-    // Top performers from test_results
     $leaders = $pdo->query("
         SELECT s.id, s.name, s.category,
                SUM(r.score + r.speech_marks) AS got_marks,
@@ -70,10 +83,7 @@ function render_dashboard(array $user): void
         LIMIT 5
     ")->fetchAll();
 
-    // Notices
     $notices = $pdo->query('SELECT * FROM notices ORDER BY pinned DESC, notice_date DESC, id DESC LIMIT 4')->fetchAll();
-
-    // Recent receipts
     $receipts = has_perm($user, 'feesRead')
         ? $pdo->query('SELECT * FROM fee_payments ORDER BY id DESC LIMIT 6')->fetchAll()
         : [];
@@ -107,9 +117,7 @@ function render_dashboard(array $user): void
         </div>
         <div class="card kpi-card">
           <div class="kpi-label">Net Surplus</div>
-          <div class="kpi-value <?= ($monthIncome - $monthExpense) >= 0 ? 'text-navy' : 'text-red' ?>">
-            <?= e(fmt_rs($monthIncome - $monthExpense)) ?>
-          </div>
+          <div class="kpi-value <?= ($monthIncome - $monthExpense) >= 0 ? 'text-navy' : 'text-red' ?>"><?= e(fmt_rs($monthIncome - $monthExpense)) ?></div>
           <div class="kpi-sub">Current month cashflow</div>
         </div>
       <?php endif; ?>
@@ -127,17 +135,74 @@ function render_dashboard(array $user): void
       </div>
     </div>
 
-    <?php if ($dueLeads > 0 || $overdueInst > 0): ?>
+    <?php if ($dueLeads > 0 || $overdueInst > 0 || $pendingSubs > 0): ?>
       <div class="alert-strip">
         <strong>Action Alerts:</strong>
-        <?php if ($dueLeads > 0): ?>
+        <?php if ($dueLeads > 0 && has_perm($user, 'inquiriesRead')): ?>
           <a href="index.php?tab=inquiries" class="alert-chip"><?= e($dueLeads) ?> inquiry follow-up(s) due</a>
         <?php endif; ?>
         <?php if ($overdueInst > 0 && has_perm($user, 'feesRead')): ?>
           <a href="index.php?tab=fees&sub=installments" class="alert-chip alert-red"><?= e($overdueInst) ?> overdue installment(s)</a>
         <?php endif; ?>
+        <?php if ($pendingSubs > 0 && has_perm($user, 'assignmentsRead')): ?>
+          <a href="index.php?tab=assignments" class="alert-chip"><?= e($pendingSubs) ?> submission(s) to grade</a>
+        <?php endif; ?>
       </div>
     <?php endif; ?>
+
+    <div class="grid-2">
+      <?php if (has_perm($user, 'viewRevenue') && $chartMonths):
+        $maxVal = 1.0;
+        foreach ($chartMonths as $cm) {
+            $maxVal = max($maxVal, $cm['income'], $cm['expense']);
+        }
+      ?>
+        <div class="card">
+          <div class="card-head">
+            <h2>6-Month Cashflow</h2>
+            <span class="xs muted"><span style="color:#047857">■</span> Income &nbsp; <span style="color:#b91c1c">■</span> Expense</span>
+          </div>
+          <div class="bar-chart">
+            <?php foreach ($chartMonths as $cm):
+              $ih = round(($cm['income'] / $maxVal) * 100);
+              $eh = round(($cm['expense'] / $maxVal) * 100);
+            ?>
+              <div class="bar-col">
+                <div class="bar-pair">
+                  <div class="bar-fill bar-inc" style="height:<?= e(max(2, $ih)) ?>%" title="Income: <?= e(fmt_rs($cm['income'])) ?>"></div>
+                  <div class="bar-fill bar-exp" style="height:<?= e(max(2, $eh)) ?>%" title="Expense: <?= e(fmt_rs($cm['expense'])) ?>"></div>
+                </div>
+                <span class="xs muted"><?= e($cm['label']) ?></span>
+              </div>
+            <?php endforeach; ?>
+          </div>
+        </div>
+      <?php endif; ?>
+
+      <div class="card">
+        <div class="card-head">
+          <h2>Enrollment by Course</h2>
+          <a href="index.php?tab=reports" class="link-sm">Reports</a>
+        </div>
+        <?php if (!$courseCounts): ?>
+          <p class="muted">No students enrolled yet.</p>
+        <?php else:
+          $maxC = max(1, max($courseCounts));
+        ?>
+          <div class="stack-sm">
+            <?php foreach ($courseCounts as $cName => $cCnt): ?>
+              <div>
+                <div class="row-between xs" style="margin-bottom:3px">
+                  <strong><?= e($cName) ?></strong>
+                  <span class="muted"><?= e($cCnt) ?> student(s)</span>
+                </div>
+                <div class="prog-track"><div class="prog-fill" style="width:<?= e(round(($cCnt / $maxC) * 100)) ?>%"></div></div>
+              </div>
+            <?php endforeach; ?>
+          </div>
+        <?php endif; ?>
+      </div>
+    </div>
 
     <div class="grid-2">
       <div class="card">
@@ -175,7 +240,7 @@ function render_dashboard(array $user): void
             <thead><tr><th>Rank</th><th>Student</th><th>Course</th><th class="num">Score</th></tr></thead>
             <tbody>
               <?php foreach ($leaders as $i => $l):
-                  $pct = round(((float) $l['got_marks'] / max(1.0, (float) $l['max_marks'])) * 100, 1);
+                $pct = round(((float) $l['got_marks'] / max(1.0, (float) $l['max_marks'])) * 100, 1);
               ?>
                 <tr>
                   <td>#<?= e($i + 1) ?></td>
@@ -260,9 +325,7 @@ function render_inquiries(array $user): void
     if ($search !== '') {
         $sql .= ' AND (name LIKE ? OR phone LIKE ? OR course LIKE ?)';
         $like = "%{$search}%";
-        $params[] = $like;
-        $params[] = $like;
-        $params[] = $like;
+        array_push($params, $like, $like, $like);
     }
     $sql .= ' ORDER BY follow_up_date ASC, id DESC';
     $stmt = $pdo->prepare($sql);
@@ -282,7 +345,7 @@ function render_inquiries(array $user): void
     <div class="page-head">
       <div>
         <h1>Admissions & Inquiries</h1>
-        <p class="muted">Track prospective students and convert leads in one click</p>
+        <p class="muted">Track prospective students, follow up via WhatsApp, and convert leads in one click</p>
       </div>
     </div>
 
@@ -350,6 +413,7 @@ function render_inquiries(array $user): void
               <tr><td colspan="8" class="muted center">No inquiries found.</td></tr>
             <?php else: foreach ($rows as $r):
               $isDue = !in_array($r['status'], ['Converted', 'Lost'], true) && $r['follow_up_date'] <= today_iso();
+              $wa = wa_link((string) $r['phone'], "Assalam-o-Alaikum {$r['name']}, thank you for inquiring about {$r['course']} at The Charagh Academy.");
             ?>
               <tr>
                 <td><strong><?= e($r['name']) ?></strong></td>
@@ -360,6 +424,9 @@ function render_inquiries(array $user): void
                 <td><span class="tag <?= $r['status'] === 'Converted' ? 'tag-green' : ($r['status'] === 'Lost' ? 'tag-slate' : 'tag-gold') ?>"><?= e($r['status']) ?></span></td>
                 <td class="muted sm"><?= e($r['notes']) ?></td>
                 <td class="num actions-cell">
+                  <?php if ($wa !== ''): ?>
+                    <a href="<?= e($wa) ?>" target="_blank" rel="noopener" class="btn btn-xs btn-outline">WA</a>
+                  <?php endif; ?>
                   <?php if (has_perm($user, 'inquiriesWrite')): ?>
                     <a href="index.php?tab=inquiries&edit=<?= e($r['id']) ?>" class="btn btn-xs btn-outline">Edit</a>
                     <?php if ($r['status'] !== 'Converted' && has_perm($user, 'studentsWrite')): ?>
@@ -416,6 +483,15 @@ function render_students(array $user): void
     $stmt = $pdo->prepare($sql);
     $stmt->execute($params);
     $students = $stmt->fetchAll();
+
+    // Attendance percentages per student
+    $attMap = [];
+    foreach ($pdo->query('SELECT student_id, status, COUNT(*) AS cnt FROM attendance GROUP BY student_id, status')->fetchAll() as $ar) {
+        $sid = (int) $ar['student_id'];
+        if (!isset($attMap[$sid])) $attMap[$sid] = ['total' => 0, 'present' => 0];
+        $attMap[$sid]['total'] += (int) $ar['cnt'];
+        if (in_array($ar['status'], ['Present', 'Late'], true)) $attMap[$sid]['present'] += (int) $ar['cnt'];
+    }
 
     $editStudent = null;
     if (!empty($_GET['edit']) && has_perm($user, 'studentsWrite')) {
@@ -492,6 +568,19 @@ function render_students(array $user): void
             <button type="submit" class="btn btn-primary"><?= $editStudent ? 'Update Student' : 'Enroll Student' ?></button>
           </div>
         </form>
+        <?php if ($editStudent): ?>
+          <div style="margin-top:16px;padding-top:14px;border-top:1px solid var(--border)">
+            <form method="post" class="inline-adjust">
+              <?= csrf_field() ?>
+              <input type="hidden" name="action" value="reset_student_password">
+              <input type="hidden" name="return_tab" value="students">
+              <input type="hidden" name="student_id" value="<?= e($editStudent['id']) ?>">
+              <strong class="xs">Reset Portal Password (@std_<?= e($editStudent['id']) ?>):</strong>
+              <input type="text" name="new_password" placeholder="Leave blank for random password" style="width:230px">
+              <button type="submit" class="btn btn-xs btn-gold">Reset Password</button>
+            </form>
+          </div>
+        <?php endif; ?>
       </details>
     <?php endif; ?>
 
@@ -516,13 +605,15 @@ function render_students(array $user): void
 
       <div class="table-wrap">
         <table class="tbl">
-          <thead><tr><th>ID</th><th>Student</th><th>Course / Batch</th><th>Phone</th><th class="num">Net Fee</th><th class="num">Paid</th><th class="num">Arrears</th><th>Status</th><th class="num">Documents / Actions</th></tr></thead>
+          <thead><tr><th>ID</th><th>Student</th><th>Course / Batch</th><th class="num">Att.</th><th class="num">Net Fee</th><th class="num">Paid</th><th class="num">Arrears</th><th>Status</th><th class="num">Documents / Actions</th></tr></thead>
           <tbody>
             <?php if (!$students): ?>
               <tr><td colspan="9" class="muted center">No students found.</td></tr>
             <?php else: foreach ($students as $s):
               $net = student_net_fee($s);
               $arr = student_arrears($s);
+              $am = $attMap[(int) $s['id']] ?? ['total' => 0, 'present' => 0];
+              $apct = $am['total'] > 0 ? round(($am['present'] / $am['total']) * 100) . '%' : '—';
             ?>
               <tr>
                 <td class="mono">#<?= e($s['id']) ?></td>
@@ -534,15 +625,15 @@ function render_students(array $user): void
                   <?= e($s['category']) ?>
                   <div class="muted xs"><?= e($s['batch']) ?> · <?= e($s['duration']) ?></div>
                 </td>
-                <td><?= e($s['phone']) ?></td>
+                <td class="num muted"><?= e($apct) ?></td>
                 <td class="num"><?= e(fmt_rs($net)) ?></td>
                 <td class="num text-green"><?= e(fmt_rs($s['paid'])) ?></td>
                 <td class="num <?= $arr > 0 ? 'text-red' : 'muted' ?>"><?= e(fmt_rs($arr)) ?></td>
                 <td><span class="tag <?= $s['status'] === 'Active' ? 'tag-green' : ($s['status'] === 'Completed' ? 'tag-navy' : 'tag-slate') ?>"><?= e($s['status']) ?></span></td>
                 <td class="num actions-cell">
-                  <a href="print.php?doc=idcard&id=<?= e($s['id']) ?>" target="_blank" rel="noopener" class="btn btn-xs btn-outline" title="ID Card">ID</a>
-                  <a href="print.php?doc=transcript&id=<?= e($s['id']) ?>" target="_blank" rel="noopener" class="btn btn-xs btn-outline" title="Transcript">Marks</a>
-                  <a href="print.php?doc=certificate&id=<?= e($s['id']) ?>" target="_blank" rel="noopener" class="btn btn-xs btn-gold" title="Certificate">Cert</a>
+                  <a href="print.php?doc=idcard&id=<?= e($s['id']) ?>" target="_blank" rel="noopener" class="btn btn-xs btn-outline">ID</a>
+                  <a href="print.php?doc=transcript&id=<?= e($s['id']) ?>" target="_blank" rel="noopener" class="btn btn-xs btn-outline">Marks</a>
+                  <a href="print.php?doc=certificate&id=<?= e($s['id']) ?>" target="_blank" rel="noopener" class="btn btn-xs btn-gold">Cert</a>
                   <?php if (has_perm($user, 'studentsWrite')): ?>
                     <a href="index.php?tab=students&edit=<?= e($s['id']) ?>" class="btn btn-xs btn-outline">Edit</a>
                   <?php endif; ?>
@@ -586,8 +677,10 @@ function render_attendance(array $user): void
     $attStmt = $pdo->prepare('SELECT * FROM attendance WHERE att_date = ?');
     $attStmt->execute([$date]);
     $existing = [];
+    $counts = ['Present' => 0, 'Absent' => 0, 'Late' => 0, 'Leave' => 0];
     foreach ($attStmt->fetchAll() as $a) {
         $existing[(int) $a['student_id']] = $a;
+        if (isset($counts[$a['status']])) $counts[$a['status']]++;
     }
     ?>
     <div class="page-head">
@@ -598,6 +691,13 @@ function render_attendance(array $user): void
       <div class="head-actions">
         <a href="index.php?export=csv&type=attendance" class="btn btn-outline">Export CSV</a>
       </div>
+    </div>
+
+    <div class="kpi-grid">
+      <div class="card kpi-card"><div class="kpi-label">Present</div><div class="kpi-value text-green"><?= e($counts['Present']) ?></div></div>
+      <div class="card kpi-card"><div class="kpi-label">Absent</div><div class="kpi-value text-red"><?= e($counts['Absent']) ?></div></div>
+      <div class="card kpi-card"><div class="kpi-label">Late</div><div class="kpi-value text-amber"><?= e($counts['Late']) ?></div></div>
+      <div class="card kpi-card"><div class="kpi-label">Leave</div><div class="kpi-value muted"><?= e($counts['Leave']) ?></div></div>
     </div>
 
     <div class="card">
@@ -670,6 +770,13 @@ function render_timetable(array $user): void
     $courses = $pdo->query('SELECT name FROM courses ORDER BY name')->fetchAll(PDO::FETCH_COLUMN);
     $slots = $pdo->query('SELECT * FROM timetable ORDER BY start_time ASC, course ASC')->fetchAll();
     $daysList = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+    $editSlot = null;
+    if (!empty($_GET['edit']) && has_perm($user, 'timetableWrite')) {
+        $es = $pdo->prepare('SELECT * FROM timetable WHERE id = ?');
+        $es->execute([(int) $_GET['edit']]);
+        $editSlot = $es->fetch() ?: null;
+    }
+    $editDays = $editSlot ? (json_decode((string) $editSlot['days_json'], true) ?: []) : [];
     ?>
     <div class="page-head">
       <div>
@@ -679,40 +786,44 @@ function render_timetable(array $user): void
     </div>
 
     <?php if (has_perm($user, 'timetableWrite')): ?>
-      <details class="card collapsible">
-        <summary>+ Add Class Slot</summary>
+      <details class="card collapsible" <?= $editSlot ? 'open' : '' ?>>
+        <summary><?= $editSlot ? 'Edit Class Slot #' . e($editSlot['id']) : '+ Add Class Slot' ?></summary>
         <form method="post" class="form-grid" style="margin-top:14px">
           <?= csrf_field() ?>
           <input type="hidden" name="action" value="save_timetable">
           <input type="hidden" name="return_tab" value="timetable">
+          <input type="hidden" name="id" value="<?= e($editSlot['id'] ?? 0) ?>">
           <label>Course
             <select name="course">
               <?php foreach ($courses as $c): ?>
-                <option value="<?= e($c) ?>"><?= e($c) ?></option>
+                <option value="<?= e($c) ?>" <?= ($editSlot['course'] ?? '') === $c ? 'selected' : '' ?>><?= e($c) ?></option>
               <?php endforeach; ?>
             </select>
           </label>
           <label>Batch
             <select name="batch">
               <?php foreach (['Morning', 'Afternoon', 'Evening', 'Weekend'] as $b): ?>
-                <option value="<?= e($b) ?>"><?= e($b) ?></option>
+                <option value="<?= e($b) ?>" <?= ($editSlot['batch'] ?? 'Morning') === $b ? 'selected' : '' ?>><?= e($b) ?></option>
               <?php endforeach; ?>
             </select>
           </label>
-          <label>Room / Lab *<input type="text" name="room" required placeholder="Lab 1"></label>
-          <label>Instructor *<input type="text" name="instructor" required placeholder="Sir Kamran"></label>
-          <label>Start Time<input type="time" name="start_time" required value="09:00"></label>
-          <label>End Time<input type="time" name="end_time" required value="10:30"></label>
-          <label class="span-2">Topic / Focus<input type="text" name="topic" placeholder="Spoken English Practice"></label>
+          <label>Room / Lab *<input type="text" name="room" required value="<?= e($editSlot['room'] ?? '') ?>" placeholder="Lab 1"></label>
+          <label>Instructor *<input type="text" name="instructor" required value="<?= e($editSlot['instructor'] ?? '') ?>" placeholder="Sir Kamran"></label>
+          <label>Start Time<input type="time" name="start_time" required value="<?= e($editSlot['start_time'] ?? '09:00') ?>"></label>
+          <label>End Time<input type="time" name="end_time" required value="<?= e($editSlot['end_time'] ?? '10:30') ?>"></label>
+          <label class="span-2">Topic / Focus<input type="text" name="topic" value="<?= e($editSlot['topic'] ?? '') ?>" placeholder="Spoken English Practice"></label>
           <div class="span-full">
             <span class="label-text">Days *</span>
             <div class="radio-row" style="margin-top:6px">
               <?php foreach ($daysList as $d): ?>
-                <label class="radio-opt"><input type="checkbox" name="days[]" value="<?= e($d) ?>"><span><?= e($d) ?></span></label>
+                <label class="radio-opt"><input type="checkbox" name="days[]" value="<?= e($d) ?>" <?= in_array($d, $editDays, true) ? 'checked' : '' ?>><span><?= e($d) ?></span></label>
               <?php endforeach; ?>
             </div>
           </div>
-          <div class="span-full row-end"><button type="submit" class="btn btn-primary">Save Slot</button></div>
+          <div class="span-full row-end">
+            <?php if ($editSlot): ?><a href="index.php?tab=timetable" class="btn btn-outline">Cancel</a><?php endif; ?>
+            <button type="submit" class="btn btn-primary"><?= $editSlot ? 'Update Slot' : 'Save Slot' ?></button>
+          </div>
         </form>
       </details>
     <?php endif; ?>
@@ -735,8 +846,9 @@ function render_timetable(array $user): void
                 <td><span class="tag tag-navy"><?= e($s['room']) ?></span></td>
                 <td><?= e($s['instructor']) ?></td>
                 <td class="muted"><?= e($s['topic']) ?></td>
-                <td class="num">
+                <td class="num actions-cell">
                   <?php if (has_perm($user, 'timetableWrite')): ?>
+                    <a href="index.php?tab=timetable&edit=<?= e($s['id']) ?>" class="btn btn-xs btn-outline">Edit</a>
                     <form method="post" class="inline" data-confirm="Remove this timetable slot?">
                       <?= csrf_field() ?>
                       <input type="hidden" name="action" value="delete_timetable">
@@ -760,6 +872,12 @@ function render_notices(array $user): void
     $pdo = db();
     $courses = $pdo->query('SELECT name FROM courses ORDER BY name')->fetchAll(PDO::FETCH_COLUMN);
     $notices = $pdo->query('SELECT * FROM notices ORDER BY pinned DESC, notice_date DESC, id DESC')->fetchAll();
+    $editNotice = null;
+    if (!empty($_GET['edit']) && has_perm($user, 'noticesWrite')) {
+        $en = $pdo->prepare('SELECT * FROM notices WHERE id = ?');
+        $en->execute([(int) $_GET['edit']]);
+        $editNotice = $en->fetch() ?: null;
+    }
     ?>
     <div class="page-head">
       <div>
@@ -769,17 +887,18 @@ function render_notices(array $user): void
     </div>
 
     <?php if (has_perm($user, 'noticesWrite')): ?>
-      <details class="card collapsible">
-        <summary>+ Publish New Notice</summary>
+      <details class="card collapsible" <?= $editNotice ? 'open' : '' ?>>
+        <summary><?= $editNotice ? 'Edit Notice #' . e($editNotice['id']) : '+ Publish New Notice' ?></summary>
         <form method="post" class="form-grid" style="margin-top:14px">
           <?= csrf_field() ?>
-          <input type="hidden" name="action" value="save_notice">
+          <input type="hidden" name="action" value="<?= $editNotice ? 'update_notice' : 'save_notice' ?>">
           <input type="hidden" name="return_tab" value="notices">
-          <label class="span-2">Title *<input type="text" name="title" required></label>
+          <?php if ($editNotice): ?><input type="hidden" name="id" value="<?= e($editNotice['id']) ?>"><?php endif; ?>
+          <label class="span-2">Title *<input type="text" name="title" required value="<?= e($editNotice['title'] ?? '') ?>"></label>
           <label>Audience
             <select name="audience">
               <?php foreach (['Everyone', 'Students', 'Teachers', 'Course'] as $a): ?>
-                <option value="<?= e($a) ?>"><?= e($a) ?></option>
+                <option value="<?= e($a) ?>" <?= ($editNotice['audience'] ?? 'Everyone') === $a ? 'selected' : '' ?>><?= e($a) ?></option>
               <?php endforeach; ?>
             </select>
           </label>
@@ -787,22 +906,25 @@ function render_notices(array $user): void
             <select name="target_course">
               <option value="">All courses</option>
               <?php foreach ($courses as $c): ?>
-                <option value="<?= e($c) ?>"><?= e($c) ?></option>
+                <option value="<?= e($c) ?>" <?= ($editNotice['target_course'] ?? '') === $c ? 'selected' : '' ?>><?= e($c) ?></option>
               <?php endforeach; ?>
             </select>
           </label>
           <label>Priority
             <select name="priority">
-              <option value="Normal">Normal</option>
-              <option value="Important">Important</option>
-              <option value="Urgent">Urgent</option>
+              <?php foreach (['Normal', 'Important', 'Urgent'] as $pr): ?>
+                <option value="<?= e($pr) ?>" <?= ($editNotice['priority'] ?? 'Normal') === $pr ? 'selected' : '' ?>><?= e($pr) ?></option>
+              <?php endforeach; ?>
             </select>
           </label>
           <label class="radio-opt" style="align-self:end;padding-bottom:8px">
-            <input type="checkbox" name="pinned" value="1"><span>Pin to top</span>
+            <input type="checkbox" name="pinned" value="1" <?= !empty($editNotice['pinned']) ? 'checked' : '' ?>><span>Pin to top</span>
           </label>
-          <label class="span-full">Announcement Body *<textarea name="body" rows="3" required></textarea></label>
-          <div class="span-full row-end"><button type="submit" class="btn btn-primary">Publish Notice</button></div>
+          <label class="span-full">Announcement Body *<textarea name="body" rows="3" required><?= e($editNotice['body'] ?? '') ?></textarea></label>
+          <div class="span-full row-end">
+            <?php if ($editNotice): ?><a href="index.php?tab=notices" class="btn btn-outline">Cancel</a><?php endif; ?>
+            <button type="submit" class="btn btn-primary"><?= $editNotice ? 'Update Notice' : 'Publish Notice' ?></button>
+          </div>
         </form>
       </details>
     <?php endif; ?>
@@ -821,6 +943,7 @@ function render_notices(array $user): void
               <span class="tag <?= $n['priority'] === 'Urgent' ? 'tag-red' : ($n['priority'] === 'Important' ? 'tag-gold' : 'tag-slate') ?>"><?= e($n['priority']) ?></span>
               <a href="print.php?doc=notice&id=<?= e($n['id']) ?>" target="_blank" rel="noopener" class="btn btn-xs btn-outline">Print</a>
               <?php if (has_perm($user, 'noticesWrite')): ?>
+                <a href="index.php?tab=notices&edit=<?= e($n['id']) ?>" class="btn btn-xs btn-outline">Edit</a>
                 <form method="post" class="inline">
                   <?= csrf_field() ?>
                   <input type="hidden" name="action" value="toggle_pin_notice">

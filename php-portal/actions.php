@@ -4,6 +4,70 @@ declare(strict_types=1);
 require_once __DIR__ . '/db.php';
 ensure_schema();
 
+function handle_ajax_get(): void
+{
+    $ajax = (string) ($_GET['ajax'] ?? '');
+    if ($ajax !== 'search') {
+        return;
+    }
+    header('Content-Type: application/json; charset=utf-8');
+    $user = current_user();
+    if (!$user) {
+        http_response_code(401);
+        echo json_encode(['items' => []]);
+        exit;
+    }
+    $q = trim((string) ($_GET['q'] ?? ''));
+    if (strlen($q) < 1) {
+        echo json_encode(['items' => []]);
+        exit;
+    }
+    $like = '%' . $q . '%';
+    $items = [];
+    $pdo = db();
+
+    if ($user['role'] !== 'student') {
+        if (has_perm($user, 'studentsRead')) {
+            $st = $pdo->prepare('SELECT id, name, category, phone FROM students WHERE name LIKE ? OR phone LIKE ? OR category LIKE ? ORDER BY id DESC LIMIT 6');
+            $st->execute([$like, $like, $like]);
+            foreach ($st->fetchAll() as $r) {
+                $items[] = [
+                    'group' => 'Student',
+                    'label' => '#' . $r['id'] . ' ' . $r['name'],
+                    'sub' => $r['category'] . ($r['phone'] ? ' · ' . $r['phone'] : ''),
+                    'url' => 'index.php?tab=students&q=' . rawurlencode((string) $r['name']),
+                ];
+            }
+        }
+        if (has_perm($user, 'inquiriesRead')) {
+            $st = $pdo->prepare('SELECT id, name, course, status FROM inquiries WHERE name LIKE ? OR phone LIKE ? ORDER BY id DESC LIMIT 4');
+            $st->execute([$like, $like]);
+            foreach ($st->fetchAll() as $r) {
+                $items[] = [
+                    'group' => 'Inquiry',
+                    'label' => $r['name'],
+                    'sub' => $r['course'] . ' · ' . $r['status'],
+                    'url' => 'index.php?tab=inquiries&q=' . rawurlencode((string) $r['name']),
+                ];
+            }
+        }
+        if (has_perm($user, 'feesRead')) {
+            $st = $pdo->prepare('SELECT id, receipt_no, student_name, amount FROM fee_payments WHERE receipt_no LIKE ? OR student_name LIKE ? ORDER BY id DESC LIMIT 4');
+            $st->execute([$like, $like]);
+            foreach ($st->fetchAll() as $r) {
+                $items[] = [
+                    'group' => 'Receipt',
+                    'label' => $r['receipt_no'] . ' — ' . $r['student_name'],
+                    'sub' => fmt_rs($r['amount']),
+                    'url' => 'print.php?doc=receipt&id=' . (int) $r['id'],
+                ];
+            }
+        }
+    }
+    echo json_encode(['items' => $items]);
+    exit;
+}
+
 function handle_export_get(): void
 {
     $export = (string) ($_GET['export'] ?? '');
@@ -773,6 +837,300 @@ function handle_post_action(): void
         log_activity('Audit logs cleared by administrator.', 'warning');
         flash('Audit logs cleared.', 'info');
         redirect('index.php?tab=logs');
+    }
+
+    // --- EXTENDED FULL PARITY CRUD HANDLERS ---
+    if ($action === 'reset_student_password') {
+        require_perm('studentsWrite');
+        $sid = (int) ($_POST['student_id'] ?? 0);
+        $customPass = trim((string) ($_POST['new_password'] ?? ''));
+        $st = $pdo->prepare('SELECT * FROM students WHERE id = ?');
+        $st->execute([$sid]);
+        $student = $st->fetch();
+        if (!$student) {
+            flash('Student not found.', 'error');
+            redirect('index.php?tab=students');
+        }
+        $plain = $customPass !== '' ? $customPass : bin2hex(random_bytes(4));
+        if (strlen($plain) < 6) {
+            flash('Password must be at least 6 characters.', 'warning');
+            redirect('index.php?tab=students');
+        }
+        $hash = password_hash($plain, PASSWORD_DEFAULT);
+        $chk = $pdo->prepare("SELECT id, username FROM users WHERE student_id = ? AND role = 'student' LIMIT 1");
+        $chk->execute([$sid]);
+        $existingUser = $chk->fetch();
+        if ($existingUser) {
+            $pdo->prepare('UPDATE users SET password_hash = ?, active = 1 WHERE id = ?')->execute([$hash, (int) $existingUser['id']]);
+            $uname = (string) $existingUser['username'];
+        } else {
+            $uname = "std_{$sid}";
+            $pdo->prepare('INSERT INTO users (username, password_hash, role, name, phone, student_id, active) VALUES (?,?,?,?,?,?,1)')
+                ->execute([$uname, $hash, 'student', $student['name'], $student['phone'], $sid]);
+        }
+        log_activity("Reset portal password for student #{$sid} (@{$uname})", 'warning');
+        flash("Password reset for {$student['name']} (@{$uname}). New password: {$plain}", 'success');
+        redirect('index.php?tab=students');
+    }
+
+    if ($action === 'delete_receipt') {
+        require_perm('feesWrite');
+        $id = (int) ($_POST['id'] ?? 0);
+        $stmt = $pdo->prepare('SELECT * FROM fee_payments WHERE id = ?');
+        $stmt->execute([$id]);
+        $p = $stmt->fetch();
+        if ($p) {
+            $pdo->beginTransaction();
+            try {
+                if ($pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql') {
+                    $pdo->prepare('UPDATE students SET paid = GREATEST(0, paid - ?) WHERE id = ?')->execute([(float) $p['amount'], (int) $p['student_id']]);
+                } else {
+                    $pdo->prepare('UPDATE students SET paid = MAX(0, paid - ?) WHERE id = ?')->execute([(float) $p['amount'], (int) $p['student_id']]);
+                }
+                $pdo->prepare('DELETE FROM transactions WHERE reference_receipt = ?')->execute([(string) $p['receipt_no']]);
+                $pdo->prepare("UPDATE installments SET status = 'Pending', paid_date = NULL, receipt_no = NULL WHERE receipt_no = ?")->execute([(string) $p['receipt_no']]);
+                $pdo->prepare('DELETE FROM fee_payments WHERE id = ?')->execute([$id]);
+                $pdo->commit();
+                log_activity("Voided fee receipt {$p['receipt_no']} (" . fmt_rs($p['amount']) . ")", 'warning');
+                flash("Receipt {$p['receipt_no']} voided and balance restored.", 'info');
+            } catch (Throwable $ex) {
+                $pdo->rollBack();
+                flash('Could not void receipt.', 'error');
+            }
+        }
+        redirect('index.php?tab=fees&sub=history');
+    }
+
+    if ($action === 'delete_recurring') {
+        require_perm('viewRevenue');
+        $pdo->prepare('DELETE FROM recurring_expenses WHERE id = ?')->execute([(int) ($_POST['id'] ?? 0)]);
+        flash('Recurring bill removed.', 'info');
+        redirect('index.php?tab=finances');
+    }
+
+    if ($action === 'delete_staff') {
+        require_perm('hrWrite');
+        $pdo->prepare('DELETE FROM staff_profiles WHERE id = ?')->execute([(int) ($_POST['id'] ?? 0)]);
+        flash('Staff record deleted.', 'info');
+        redirect('index.php?tab=hr_payroll');
+    }
+
+    if ($action === 'update_assignment') {
+        require_perm('assignmentsWrite');
+        $id = (int) ($_POST['id'] ?? 0);
+        $pdo->prepare('UPDATE assignments SET title=?, course=?, due_date=?, max_marks=?, instructions=?, attachment_url=? WHERE id=?')
+            ->execute([trim((string) ($_POST['title'] ?? '')), trim((string) ($_POST['course'] ?? '')), trim((string) ($_POST['due_date'] ?? today_iso())), max(1, (int) ($_POST['max_marks'] ?? 20)), trim((string) ($_POST['instructions'] ?? '')), safe_url((string) ($_POST['attachment_url'] ?? '')), $id]);
+        flash('Assignment updated.', 'success');
+        redirect('index.php?tab=assignments');
+    }
+
+    if ($action === 'delete_assignment') {
+        require_perm('assignmentsWrite');
+        $id = (int) ($_POST['id'] ?? 0);
+        $pdo->prepare('DELETE FROM submissions WHERE assignment_id = ?')->execute([$id]);
+        $pdo->prepare('DELETE FROM assignments WHERE id = ?')->execute([$id]);
+        flash('Assignment deleted.', 'info');
+        redirect('index.php?tab=assignments');
+    }
+
+    if ($action === 'delete_material') {
+        require_perm('assignmentsWrite');
+        $pdo->prepare('DELETE FROM study_materials WHERE id = ?')->execute([(int) ($_POST['id'] ?? 0)]);
+        flash('Study material deleted.', 'info');
+        redirect('index.php?tab=assignments');
+    }
+
+    if ($action === 'update_notice') {
+        require_perm('noticesWrite');
+        $id = (int) ($_POST['id'] ?? 0);
+        $pdo->prepare('UPDATE notices SET title=?, body=?, audience=?, target_course=?, priority=?, pinned=? WHERE id=?')
+            ->execute([trim((string) ($_POST['title'] ?? '')), trim((string) ($_POST['body'] ?? '')), trim((string) ($_POST['audience'] ?? 'Everyone')), trim((string) ($_POST['target_course'] ?? '')), trim((string) ($_POST['priority'] ?? 'Normal')), !empty($_POST['pinned']) ? 1 : 0, $id]);
+        flash('Notice updated.', 'success');
+        redirect('index.php?tab=notices');
+    }
+
+    if ($action === 'update_mcq') {
+        require_perm('assessmentsWrite');
+        $id = (int) ($_POST['id'] ?? 0);
+        $opts = [trim((string) ($_POST['opt0'] ?? '')), trim((string) ($_POST['opt1'] ?? '')), trim((string) ($_POST['opt2'] ?? '')), trim((string) ($_POST['opt3'] ?? ''))];
+        $pdo->prepare('UPDATE mcq_bank SET subject=?, question=?, options_json=?, correct_idx=? WHERE id=?')
+            ->execute([trim((string) ($_POST['subject'] ?? '')), trim((string) ($_POST['question'] ?? '')), json_encode($opts), max(0, min(3, (int) ($_POST['correct_idx'] ?? 0))), $id]);
+        flash('MCQ updated.', 'success');
+        redirect('index.php?tab=assessments&sub=mcq');
+    }
+
+    if ($action === 'delete_mcq') {
+        require_perm('assessmentsWrite');
+        $pdo->prepare('DELETE FROM mcq_bank WHERE id = ?')->execute([(int) ($_POST['id'] ?? 0)]);
+        flash('MCQ deleted.', 'info');
+        redirect('index.php?tab=assessments&sub=mcq');
+    }
+
+    if ($action === 'toggle_test_publish') {
+        require_perm('assessmentsWrite');
+        $pdo->prepare('UPDATE tests SET is_published = CASE WHEN is_published = 1 THEN 0 ELSE 1 END WHERE id = ?')->execute([(int) ($_POST['id'] ?? 0)]);
+        flash('Assessment visibility updated.', 'info');
+        redirect('index.php?tab=assessments&sub=tests');
+    }
+
+    if ($action === 'delete_test') {
+        require_perm('assessmentsWrite');
+        $id = (int) ($_POST['id'] ?? 0);
+        $pdo->prepare('DELETE FROM test_results WHERE test_id = ?')->execute([$id]);
+        $pdo->prepare('DELETE FROM tests WHERE id = ?')->execute([$id]);
+        flash('Assessment deleted.', 'info');
+        redirect('index.php?tab=assessments&sub=tests');
+    }
+
+    if ($action === 'delete_test_result') {
+        require_perm('assessmentsWrite');
+        $pdo->prepare('DELETE FROM test_results WHERE id = ?')->execute([(int) ($_POST['id'] ?? 0)]);
+        flash('Test result deleted.', 'info');
+        redirect('index.php?tab=assessments&sub=results');
+    }
+
+    if ($action === 'update_course' && $user['role'] === 'super_admin') {
+        $id = (int) ($_POST['id'] ?? 0);
+        $name = trim((string) ($_POST['name'] ?? ''));
+        if ($id > 0 && $name !== '') {
+            $oldNameStmt = $pdo->prepare('SELECT name FROM courses WHERE id = ?');
+            $oldNameStmt->execute([$id]);
+            $oldName = (string) $oldNameStmt->fetchColumn();
+            $pdo->prepare('UPDATE courses SET name=?, default_fee=?, duration=?, schedule=?, instructor=?, description=? WHERE id=?')
+                ->execute([$name, max(0.0, (float) ($_POST['default_fee'] ?? 0)), trim((string) ($_POST['duration'] ?? '3 Months')), trim((string) ($_POST['schedule'] ?? '')), trim((string) ($_POST['instructor'] ?? '')), trim((string) ($_POST['description'] ?? '')), $id]);
+            if ($oldName !== '' && $oldName !== $name) {
+                $pdo->prepare('UPDATE students SET category = ? WHERE category = ?')->execute([$name, $oldName]);
+                $pdo->prepare('UPDATE timetable SET course = ? WHERE course = ?')->execute([$name, $oldName]);
+                $pdo->prepare('UPDATE assignments SET course = ? WHERE course = ?')->execute([$name, $oldName]);
+                $pdo->prepare('UPDATE study_materials SET course = ? WHERE course = ?')->execute([$name, $oldName]);
+            }
+            flash("Course \"{$name}\" updated.", 'success');
+        }
+        redirect('index.php?tab=settings&sub=courses');
+    }
+
+    if ($action === 'delete_course' && $user['role'] === 'super_admin') {
+        $pdo->prepare('DELETE FROM courses WHERE id = ?')->execute([(int) ($_POST['id'] ?? 0)]);
+        flash('Course deleted.', 'info');
+        redirect('index.php?tab=settings&sub=courses');
+    }
+
+    if ($action === 'update_staff_permissions' && $user['role'] === 'super_admin') {
+        $uid = (int) ($_POST['user_id'] ?? 0);
+        $chk = $pdo->prepare('SELECT role FROM users WHERE id = ?');
+        $chk->execute([$uid]);
+        $targetRole = (string) $chk->fetchColumn();
+        if ($targetRole === 'teacher') {
+            $allowedKeys = array_keys(default_teacher_permissions());
+            $postedPerms = (array) ($_POST['perms'] ?? []);
+            $clean = [];
+            foreach ($allowedKeys as $k) {
+                $clean[$k] = !empty($postedPerms[$k]);
+            }
+            $pdo->prepare('UPDATE users SET permissions_json = ? WHERE id = ?')->execute([json_encode($clean), $uid]);
+            log_activity("Updated permissions for staff user #{$uid}", 'warning');
+            flash('Staff permissions saved.', 'success');
+        }
+        redirect('index.php?tab=settings&sub=staff');
+    }
+
+    if ($action === 'toggle_staff_active' && $user['role'] === 'super_admin') {
+        $uid = (int) ($_POST['user_id'] ?? 0);
+        if ($uid === (int) $user['id']) {
+            flash('You cannot deactivate your own account.', 'warning');
+        } else {
+            $pdo->prepare("UPDATE users SET active = CASE WHEN active = 1 THEN 0 ELSE 1 END WHERE id = ? AND role != 'student'")->execute([$uid]);
+            flash('Account status updated.', 'info');
+        }
+        redirect('index.php?tab=settings&sub=staff');
+    }
+
+    if ($action === 'reset_staff_password' && $user['role'] === 'super_admin') {
+        $uid = (int) ($_POST['user_id'] ?? 0);
+        $plain = (string) ($_POST['new_password'] ?? '');
+        if (strlen($plain) < 6) {
+            flash('Password must be at least 6 characters.', 'warning');
+        } else {
+            $pdo->prepare("UPDATE users SET password_hash = ? WHERE id = ? AND role != 'student'")->execute([password_hash($plain, PASSWORD_DEFAULT), $uid]);
+            log_activity("Admin reset password for user #{$uid}", 'warning');
+            flash('Staff password updated.', 'success');
+        }
+        redirect('index.php?tab=settings&sub=staff');
+    }
+
+    if ($action === 'import_backup_json' && $user['role'] === 'super_admin') {
+        if (empty($_FILES['backup_file']) || ($_FILES['backup_file']['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_OK) {
+            flash('Please upload a valid .json backup file.', 'error');
+            redirect('index.php?tab=settings&sub=backup');
+        }
+        if ((int) $_FILES['backup_file']['size'] > 10 * 1024 * 1024) {
+            flash('Backup file exceeds 10 MB limit.', 'error');
+            redirect('index.php?tab=settings&sub=backup');
+        }
+        $raw = file_get_contents((string) $_FILES['backup_file']['tmp_name']);
+        $data = is_string($raw) ? json_decode($raw, true) : null;
+        if (!is_array($data)) {
+            flash('Invalid JSON backup file.', 'error');
+            redirect('index.php?tab=settings&sub=backup');
+        }
+        // Strict table & column whitelist (never overwrites users/admin logins)
+        $whitelist = [
+            'settings' => ['setting_key', 'setting_value'],
+            'courses' => ['id', 'name', 'default_fee', 'duration', 'schedule', 'instructor', 'description'],
+            'students' => ['id', 'name', 'fname', 'phone', 'guardian_phone', 'cnic', 'address', 'gender', 'category', 'duration', 'batch', 'total_fee', 'discount', 'paid', 'enroll_date', 'status', 'notes'],
+            'inquiries' => ['id', 'name', 'phone', 'email', 'course', 'source', 'status', 'follow_up_date', 'created_date', 'notes', 'assigned_to', 'converted_student_id'],
+            'fee_payments' => ['id', 'receipt_no', 'student_id', 'student_name', 'course', 'amount', 'method', 'pay_date', 'note', 'received_by', 'arrears_after'],
+            'installments' => ['id', 'student_id', 'label', 'amount', 'due_date', 'status', 'paid_date', 'receipt_no'],
+            'attendance' => ['id', 'att_date', 'student_id', 'course', 'status', 'note', 'marked_by'],
+            'timetable' => ['id', 'course', 'batch', 'days_json', 'start_time', 'end_time', 'room', 'instructor', 'topic'],
+            'assignments' => ['id', 'title', 'course', 'due_date', 'max_marks', 'instructions', 'created_by', 'created_date', 'attachment_url'],
+            'submissions' => ['id', 'assignment_id', 'student_id', 'submitted_date', 'content', 'link_url', 'marks', 'feedback', 'graded_by', 'status'],
+            'study_materials' => ['id', 'title', 'course', 'mat_type', 'description', 'url', 'uploaded_by', 'mat_date'],
+            'staff_profiles' => ['id', 'name', 'designation', 'department', 'phone', 'cnic', 'joining_date', 'monthly_salary', 'bank_details', 'active'],
+            'payroll_records' => ['id', 'slip_no', 'staff_id', 'staff_name', 'designation', 'pay_month', 'base_salary', 'bonus', 'deductions', 'absent_days', 'net_salary', 'status', 'paid_date', 'method', 'note'],
+            'recurring_expenses' => ['id', 'title', 'category', 'amount', 'day_of_month', 'last_posted_month'],
+            'mcq_bank' => ['id', 'subject', 'question', 'options_json', 'correct_idx'],
+            'tests' => ['id', 'title', 'category', 'start_date', 'start_time', 'end_date', 'end_time', 'time_per_question', 'is_published', 'enforce_window', 'shuffle_questions', 'speech_max_marks', 'questions_json'],
+            'test_results' => ['id', 'test_id', 'test_title', 'student_id', 'score', 'total', 'speech_marks', 'total_speech_max', 'speech_category', 'speech_description', 'res_date', 'answers_json'],
+            'transactions' => ['id', 'tx_type', 'amount', 'category', 'description', 'tx_date', 'reference_receipt'],
+            'notices' => ['id', 'title', 'body', 'audience', 'target_course', 'priority', 'pinned', 'notice_date', 'author'],
+            'audit_logs' => ['id', 'action', 'actor', 'log_time', 'log_type'],
+        ];
+        $restoredTables = 0;
+        $restoredRows = 0;
+        $pdo->beginTransaction();
+        try {
+            foreach ($whitelist as $table => $cols) {
+                if (!isset($data[$table]) || !is_array($data[$table])) {
+                    continue;
+                }
+                $pdo->exec("DELETE FROM {$table}");
+                $placeholders = implode(',', array_fill(0, count($cols), '?'));
+                $colList = implode(',', $cols);
+                $ins = $pdo->prepare("INSERT INTO {$table} ({$colList}) VALUES ({$placeholders})");
+                foreach ($data[$table] as $row) {
+                    if (!is_array($row)) continue;
+                    $vals = [];
+                    foreach ($cols as $c) {
+                        $v = $row[$c] ?? null;
+                        if (is_array($v) || is_object($v)) {
+                            $v = json_encode($v);
+                        }
+                        $vals[] = $v;
+                    }
+                    $ins->execute($vals);
+                    $restoredRows++;
+                }
+                $restoredTables++;
+            }
+            $pdo->commit();
+            log_activity("Restored JSON backup ({$restoredRows} rows across {$restoredTables} tables).", 'warning');
+            flash("Backup restored: {$restoredRows} records across {$restoredTables} modules.", 'success');
+        } catch (Throwable $ex) {
+            $pdo->rollBack();
+            flash('Backup restore failed. Existing data is unchanged.', 'error');
+        }
+        redirect('index.php?tab=settings&sub=backup');
     }
 
     flash('Action completed.', 'info');

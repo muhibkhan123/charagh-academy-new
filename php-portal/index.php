@@ -5,6 +5,7 @@ require_once __DIR__ . '/actions.php';
 require_once __DIR__ . '/views_main.php';
 require_once __DIR__ . '/views_ops.php';
 
+handle_ajax_get();
 handle_export_get();
 handle_post_action();
 
@@ -13,7 +14,6 @@ $user = current_user();
 $flashes = pop_flashes();
 $needsSetup = !has_admin_account();
 
-// Determine active tab
 $defaultTab = ($user && $user['role'] === 'student') ? 'student_portal' : 'dashboard';
 $tab = preg_replace('/[^a-z_]/', '', (string) ($_GET['tab'] ?? $defaultTab));
 if ($user && $user['role'] === 'student' && !in_array($tab, ['student_portal', 'profile'], true)) {
@@ -51,6 +51,9 @@ if ($user) {
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#082740">
+  <link rel="manifest" href="manifest.json">
+  <link rel="icon" href="<?= e($settings['logo']) ?>">
   <title><?= e($settings['name']) ?> — PHP Portal</title>
   <style>
     :root{
@@ -71,9 +74,11 @@ if ($user) {
     .nav a{color:#cbd5e1;padding:9px 12px;border-radius:8px;font-weight:600;font-size:13px;transition:.15s}
     .nav a:hover{background:rgba(255,255,255,.07);color:#fff}
     .nav a.active{background:var(--navy-800);color:#fff;box-shadow:inset 3px 0 0 var(--gold-400)}
+    .cmd-trigger{margin:10px 10px 0;background:rgba(255,255,255,.08);color:#e2e8f0;border:1px solid rgba(255,255,255,.14);border-radius:8px;padding:7px 10px;display:flex;justify-content:space-between;align-items:center;font-size:12px;cursor:pointer}
+    .cmd-trigger kbd{background:rgba(0,0,0,.28);padding:1px 6px;border-radius:4px;font-size:10px}
     .side-foot{padding:14px 16px;border-top:1px solid rgba(255,255,255,.08);font-size:12px}
     .main{flex:1;min-width:0;padding:22px 26px 40px;max-width:1320px;margin:0 auto;width:100%}
-    .mobile-bar{display:none;background:var(--navy-950);color:#fff;padding:10px 14px;align-items:center;justify-content:space-between}
+    .mobile-bar{display:none;background:var(--navy-950);color:#fff;padding:10px 14px;align-items:center;justify-content:space-between;gap:8px}
     .page-head{display:flex;align-items:flex-start;justify-content:space-between;gap:14px;margin-bottom:18px;flex-wrap:wrap}
     .page-head h1{margin:0;font-size:22px;color:var(--navy-950)}
     .head-actions{display:flex;gap:8px;flex-wrap:wrap}
@@ -82,12 +87,20 @@ if ($user) {
     .card h3{margin:0 0 8px;font-size:14px}
     .card-head{display:flex;justify-content:space-between;align-items:center;margin-bottom:10px}
     .card-head h2{margin:0}
-    .kpi-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(185px,1fr));gap:14px;margin-bottom:18px}
+    .kpi-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:14px;margin-bottom:18px}
     .kpi-card{margin-bottom:0}
     .kpi-label{font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.05em;color:var(--muted)}
     .kpi-value{font-size:24px;font-weight:800;margin:6px 0 2px;font-variant-numeric:tabular-nums;color:var(--navy-950)}
     .kpi-sub{font-size:12px;color:var(--muted)}
     .grid-2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;margin-bottom:4px}
+    .bar-chart{display:flex;align-items:flex-end;justify-content:space-between;gap:10px;height:140px;padding-top:12px;border-bottom:1px solid var(--border)}
+    .bar-col{flex:1;display:flex;flex-direction:column;align-items:center;gap:6px;height:100%}
+    .bar-pair{flex:1;display:flex;align-items:flex-end;gap:4px;width:100%;justify-content:center}
+    .bar-fill{width:14px;border-radius:4px 4px 0 0;min-height:2px}
+    .bar-inc{background:#059669}.bar-exp{background:#dc2626}
+    .prog-track{height:8px;background:#f1f5f9;border-radius:999px;overflow:hidden}
+    .prog-fill{height:100%;background:linear-gradient(90deg,var(--navy-900),var(--gold-500));border-radius:999px}
+    .perm-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:8px;background:#f8fafc;border:1px solid var(--border);padding:12px;border-radius:8px}
     .alert-strip{background:var(--gold-50);border:1px solid #eed283;border-radius:10px;padding:10px 14px;margin-bottom:16px;display:flex;align-items:center;gap:10px;flex-wrap:wrap;font-size:13px}
     .alert-chip{background:#fff;border:1px solid #e5b84b;color:#92680b;padding:3px 10px;border-radius:999px;font-weight:700;font-size:12px}
     .alert-red{border-color:#fca5a5;color:#b91c1c}
@@ -118,7 +131,7 @@ if ($user) {
     .form-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
     .form-grid label,.label-text{display:flex;flex-direction:column;gap:4px;font-size:12px;font-weight:600;color:#334155}
     .span-2{grid-column:span 2}.span-full{grid-column:1/-1}
-    input[type=text],input[type=email],input[type=password],input[type=number],input[type=date],input[type=time],input[type=month],input[type=url],select,textarea{
+    input[type=text],input[type=email],input[type=password],input[type=number],input[type=date],input[type=time],input[type=month],input[type=url],input[type=file],select,textarea{
       width:100%;padding:8px 10px;border:1px solid #cbd5e1;border-radius:8px;font-size:13px;font-family:inherit;background:#fff;color:var(--text)
     }
     .filter-bar{display:flex;gap:8px;margin-bottom:14px;flex-wrap:wrap}
@@ -148,8 +161,12 @@ if ($user) {
     .auth-brand img{width:64px;height:64px;object-fit:contain;margin-bottom:8px}
     .auth-brand h1{margin:0;font-size:20px;color:var(--navy-950)}
     .quiz-q{padding:10px;border:1px solid var(--border);border-radius:8px;background:#fff}
-    .confirm-backdrop{position:fixed;inset:0;background:rgba(8,39,64,.5);display:none;align-items:center;justify-content:center;z-index:99;padding:16px}
-    .confirm-box{background:#fff;border-radius:12px;max-width:380px;width:100%;padding:22px;box-shadow:0 20px 50px rgba(0,0,0,.25)}
+    .quiz-timer{background:var(--gold-50);border:1px solid #eed283;color:#92680b;padding:5px 10px;border-radius:6px;display:inline-block}
+    .confirm-backdrop{position:fixed;inset:0;background:rgba(8,39,64,.55);display:none;align-items:center;justify-content:center;z-index:99;padding:16px}
+    .confirm-box{background:#fff;border-radius:12px;max-width:420px;width:100%;padding:22px;box-shadow:0 20px 50px rgba(0,0,0,.28)}
+    .cmd-results{max-height:280px;overflow-y:auto;margin-top:10px;display:flex;flex-direction:column;gap:4px}
+    .cmd-item{display:flex;justify-content:space-between;align-items:center;padding:8px 10px;border-radius:8px;border:1px solid #f1f5f9;color:var(--text)}
+    .cmd-item:hover{background:#f8fafc;border-color:var(--gold-400)}
     @media(max-width:900px){
       .shell{flex-direction:column}
       .mobile-bar{display:flex}
@@ -220,13 +237,18 @@ if ($user) {
         </label>
         <button type="submit" class="btn btn-primary" style="justify-content:center;padding:11px">Sign In</button>
       </form>
-      <p class="muted xs center" style="margin-top:14px">PHP 8+ Edition · Prepared PDO (SQLite / MySQL)</p>
+      <p class="muted xs center" style="margin-top:14px">PHP 8+ Complete Edition · SQLite / MySQL PDO</p>
     </div>
   </div>
 <?php else: ?>
   <div class="mobile-bar">
     <strong><?= e($settings['name']) ?></strong>
-    <button type="button" class="btn btn-xs btn-gold" onclick="document.getElementById('sidebar').classList.toggle('open')">Menu</button>
+    <div>
+      <?php if ($user['role'] !== 'student'): ?>
+        <button type="button" class="btn btn-xs btn-outline" onclick="window.openCmd && window.openCmd()">Search</button>
+      <?php endif; ?>
+      <button type="button" class="btn btn-xs btn-gold" onclick="document.getElementById('sidebar').classList.toggle('open')">Menu</button>
+    </div>
   </div>
   <div class="shell">
     <aside class="sidebar" id="sidebar">
@@ -237,6 +259,11 @@ if ($user) {
           <div class="brand-sub"><?= e(ucfirst(str_replace('_', ' ', (string) $user['role']))) ?></div>
         </div>
       </div>
+      <?php if ($user['role'] !== 'student'): ?>
+        <button type="button" class="cmd-trigger" onclick="window.openCmd && window.openCmd()">
+          <span>Quick Search...</span><kbd>Ctrl+K</kbd>
+        </button>
+      <?php endif; ?>
       <nav class="nav">
         <?php foreach ($navItems as [$key, $label]): ?>
           <a href="index.php?tab=<?= e($key) ?>" class="<?= $tab === $key ? 'active' : '' ?>"><?= e($label) ?></a>
@@ -324,6 +351,23 @@ if ($user) {
       </div>
     </div>
   </div>
+
+  <?php if ($user['role'] !== 'student'): ?>
+    <div class="confirm-backdrop" id="cmdModal">
+      <div class="confirm-box" style="max-width:520px">
+        <input type="text" id="cmdInput" placeholder="Search students, inquiries, receipts, or jump to a module..." autocomplete="off">
+        <div class="cmd-results" id="cmdResults">
+          <?php foreach ($navItems as [$key, $label]): ?>
+            <a href="index.php?tab=<?= e($key) ?>" class="cmd-item"><span><?= e($label) ?></span><span class="tag tag-slate">Module</span></a>
+          <?php endforeach; ?>
+        </div>
+        <div class="row-end" style="margin-top:10px">
+          <button type="button" class="btn btn-xs btn-outline" id="cmdClose">Close (Esc)</button>
+        </div>
+      </div>
+    </div>
+  <?php endif; ?>
+
   <script>
     (function(){
       var modal=document.getElementById('confirmModal');
@@ -343,6 +387,85 @@ if ($user) {
         modal.style.display='none';
         if(pending){pending.dataset.confirmed='1';pending.submit();}
       };
+
+      // Ctrl+K Command Palette with live PHP search
+      var cmd=document.getElementById('cmdModal');
+      if(cmd){
+        var cmdInput=document.getElementById('cmdInput');
+        var cmdResults=document.getElementById('cmdResults');
+        var defaultHtml=cmdResults.innerHTML;
+        window.openCmd=function(){cmd.style.display='flex';cmdInput.value='';cmdResults.innerHTML=defaultHtml;setTimeout(function(){cmdInput.focus();},20);};
+        document.getElementById('cmdClose').onclick=function(){cmd.style.display='none';};
+        cmd.addEventListener('click',function(e){if(e.target===cmd)cmd.style.display='none';});
+        document.addEventListener('keydown',function(e){
+          if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='k'){e.preventDefault();window.openCmd();}
+          if(e.key==='Escape'){cmd.style.display='none';modal.style.display='none';}
+        });
+        var timer=null;
+        cmdInput.addEventListener('input',function(){
+          clearTimeout(timer);
+          var q=cmdInput.value.trim();
+          if(!q){cmdResults.innerHTML=defaultHtml;return;}
+          timer=setTimeout(function(){
+            fetch('index.php?ajax=search&q='+encodeURIComponent(q))
+              .then(function(r){return r.json();})
+              .then(function(data){
+                cmdResults.innerHTML='';
+                var items=(data&&data.items)||[];
+                if(!items.length){
+                  var empty=document.createElement('div');
+                  empty.className='muted sm center';
+                  empty.style.padding='14px';
+                  empty.textContent='No matching records.';
+                  cmdResults.appendChild(empty);
+                  return;
+                }
+                items.forEach(function(it){
+                  var a=document.createElement('a');
+                  a.className='cmd-item';
+                  a.href=it.url;
+                  var left=document.createElement('div');
+                  var title=document.createElement('strong');
+                  title.textContent=it.label;
+                  var sub=document.createElement('div');
+                  sub.className='xs muted';
+                  sub.textContent=it.sub;
+                  left.appendChild(title);left.appendChild(sub);
+                  var badge=document.createElement('span');
+                  badge.className='tag tag-navy';
+                  badge.textContent=it.group;
+                  a.appendChild(left);a.appendChild(badge);
+                  cmdResults.appendChild(a);
+                });
+              });
+          },180);
+        });
+      }
+
+      // Timed quiz countdown inside Student Portal
+      document.querySelectorAll('details[data-quiz-seconds]').forEach(function(det){
+        var started=false;
+        det.addEventListener('toggle',function(){
+          if(det.open&&!started){
+            started=true;
+            var left=parseInt(det.getAttribute('data-quiz-seconds')||'60',10);
+            var out=det.querySelector('.timer-val');
+            var form=det.querySelector('.quiz-form');
+            var iv=setInterval(function(){
+              left--;
+              if(left<=0){
+                clearInterval(iv);
+                if(out)out.textContent='00:00';
+                if(form){form.dataset.confirmed='1';form.submit();}
+                return;
+              }
+              var m=String(Math.floor(left/60)).padStart(2,'0');
+              var s=String(left%60).padStart(2,'0');
+              if(out)out.textContent=m+':'+s;
+            },1000);
+          }
+        });
+      });
     })();
   </script>
 <?php endif; ?>

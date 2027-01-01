@@ -112,6 +112,22 @@ function safe_url(?string $url): string
     return '';
 }
 
+function wa_link(?string $phone, string $message = ''): string
+{
+    $digits = preg_replace('/\D+/', '', (string) $phone);
+    if ($digits === '' || strlen($digits) < 7) {
+        return '';
+    }
+    if (str_starts_with($digits, '0')) {
+        $digits = '92' . substr($digits, 1);
+    }
+    $url = 'https://wa.me/' . $digits;
+    if ($message !== '') {
+        $url .= '?text=' . rawurlencode($message);
+    }
+    return $url;
+}
+
 function fmt_rs(float|int|string $amount): string
 {
     return 'Rs. ' . number_format((float) $amount, 0, '.', ',');
