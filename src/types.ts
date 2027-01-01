@@ -3,10 +3,15 @@ export type UserRole = 'super_admin' | 'teacher' | 'student';
 export type TabId =
   | 'dashboard'
   | 'students'
+  | 'inquiries'
   | 'attendance'
+  | 'timetable'
   | 'fees'
   | 'finances'
+  | 'hr_payroll'
   | 'assessments'
+  | 'assignments'
+  | 'notices'
   | 'reports'
   | 'profile'
   | 'settings'
@@ -18,12 +23,22 @@ export type PermissionKey =
   | 'studentsRead'
   | 'studentsWrite'
   | 'studentsDelete'
+  | 'inquiriesRead'
+  | 'inquiriesWrite'
   | 'attendanceRead'
   | 'attendanceWrite'
+  | 'timetableRead'
+  | 'timetableWrite'
   | 'feesRead'
   | 'feesWrite'
+  | 'hrRead'
+  | 'hrWrite'
   | 'assessmentsRead'
   | 'assessmentsWrite'
+  | 'assignmentsRead'
+  | 'assignmentsWrite'
+  | 'noticesRead'
+  | 'noticesWrite'
   | 'reportsRead';
 
 export type Permissions = Record<PermissionKey, boolean>;
@@ -205,3 +220,143 @@ export interface ConfirmOptions {
   danger?: boolean;
   onConfirm: () => void;
 }
+
+// --- ADVANCED MODULES ---
+
+export type InquirySource = 'Walk-in' | 'Phone Call' | 'WhatsApp' | 'Social Media' | 'Referral' | 'Website';
+export type InquiryStatus = 'New' | 'Follow-up' | 'Trial Class' | 'Converted' | 'Lost';
+
+export interface InquiryLead {
+  id: number;
+  name: string;
+  phone: string;
+  email?: string;
+  course: string;
+  source: InquirySource;
+  status: InquiryStatus;
+  followUpDate: string; // YYYY-MM-DD
+  createdDate: string;
+  notes?: string;
+  assignedTo?: string;
+  convertedStudentId?: number;
+}
+
+export type DayOfWeek = 'Mon' | 'Tue' | 'Wed' | 'Thu' | 'Fri' | 'Sat';
+
+export interface TimetableSlot {
+  id: number;
+  course: string;
+  batch: StudentBatch;
+  days: DayOfWeek[];
+  startTime: string; // HH:MM
+  endTime: string;   // HH:MM
+  room: string;
+  instructor: string;
+  topic?: string;
+}
+
+export interface AssignmentItem {
+  id: number;
+  title: string;
+  course: string;
+  dueDate: string; // YYYY-MM-DD
+  maxMarks: number;
+  instructions: string;
+  createdBy: string;
+  createdDate: string;
+  attachmentUrl?: string;
+}
+
+export interface AssignmentSubmission {
+  id: number;
+  assignmentId: number;
+  studentId: number;
+  submittedDate: string;
+  content: string;
+  linkUrl?: string;
+  marks?: number;
+  feedback?: string;
+  gradedBy?: string;
+  status: 'Submitted' | 'Graded';
+}
+
+export type MaterialType = 'Notes' | 'Slides' | 'Video' | 'Worksheet' | 'Link';
+
+export interface StudyMaterial {
+  id: number;
+  title: string;
+  course: string;
+  type: MaterialType;
+  description: string;
+  url?: string;
+  uploadedBy: string;
+  date: string;
+}
+
+export interface StaffProfile {
+  id: number;
+  userId?: number;
+  name: string;
+  designation: string;
+  department: string;
+  phone: string;
+  cnic?: string;
+  joiningDate: string;
+  monthlySalary: number;
+  bankDetails?: string;
+  active: boolean;
+}
+
+export interface PayrollRecord {
+  id: number;
+  slipNo: string;
+  staffId: number;
+  staffName: string;
+  designation: string;
+  month: string; // YYYY-MM
+  baseSalary: number;
+  bonus: number;
+  deductions: number;
+  absentDays: number;
+  netSalary: number;
+  status: 'Pending' | 'Paid';
+  paidDate?: string;
+  method?: PaymentMethod;
+  note?: string;
+}
+
+export interface FeeInstallment {
+  id: number;
+  studentId: number;
+  label: string;
+  amount: number;
+  dueDate: string; // YYYY-MM-DD
+  status: 'Pending' | 'Paid';
+  paidDate?: string;
+  receiptNo?: string;
+}
+
+export interface RecurringExpense {
+  id: number;
+  title: string;
+  category: string;
+  amount: number;
+  dayOfMonth: number;
+  lastPostedMonth?: string; // YYYY-MM
+}
+
+export type NoticeAudience = 'Everyone' | 'Students' | 'Faculty' | 'Course';
+export type NoticePriority = 'Normal' | 'Important' | 'Urgent';
+
+export interface AcademyNotice {
+  id: number;
+  title: string;
+  body: string;
+  audience: NoticeAudience;
+  targetCourse?: string;
+  priority: NoticePriority;
+  pinned: boolean;
+  date: string;
+  author: string;
+}
+

@@ -1,16 +1,22 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Award, CheckCircle2, Clock, Printer, XCircle } from 'lucide-react';
+import { Award, BookOpen, Calendar, CheckCircle2, Clock, ExternalLink, FileText, Pin, Printer, XCircle } from 'lucide-react';
 import {
+  AcademyNotice,
   AcademySettings,
   AnswerReviewItem,
   AssessmentTest,
+  AssignmentItem,
+  AssignmentSubmission,
   AttendanceRecord,
   ConfirmOptions,
   CourseItem,
+  FeeInstallment,
   FeePayment,
   LogType,
   Student,
+  StudyMaterial,
   TestResult,
+  TimetableSlot,
   UserAccount,
 } from '../types';
 import {
@@ -20,6 +26,7 @@ import {
   getResultTotals,
   getStudentArrears,
   shuffleArray,
+  todayISO,
 } from '../utils/helpers';
 import { EmptyState, Modal, StatCard } from './UI';
 import { PaymentReceiptModal, ResultCertificateModal } from './PrintViews';
@@ -39,7 +46,14 @@ export const StudentPortalTab: React.FC<{
   testResults: TestResult[];
   setTestResults: React.Dispatch<React.SetStateAction<TestResult[]>>;
   feePayments: FeePayment[];
+  installments?: FeeInstallment[];
   attendance: AttendanceRecord[];
+  timetable?: TimetableSlot[];
+  assignments?: AssignmentItem[];
+  submissions?: AssignmentSubmission[];
+  setSubmissions?: React.Dispatch<React.SetStateAction<AssignmentSubmission[]>>;
+  studyMaterials?: StudyMaterial[];
+  notices?: AcademyNotice[];
   settings: AcademySettings;
   logActivity: (action: string, type?: LogType) => void;
   notify: (text: string, type?: 'success' | 'error' | 'warning' | 'info') => void;
@@ -52,7 +66,14 @@ export const StudentPortalTab: React.FC<{
   testResults,
   setTestResults,
   feePayments,
+  installments = [],
   attendance,
+  timetable = [],
+  assignments = [],
+  submissions = [],
+  setSubmissions,
+  studyMaterials = [],
+  notices = [],
   settings,
   logActivity,
   notify,
@@ -71,6 +92,9 @@ export const StudentPortalTab: React.FC<{
   const [receiptModal, setReceiptModal] = useState<FeePayment | null>(null);
   const [certModal, setCertModal] = useState<{ result: TestResult; mode: 'transcript' | 'certificate' } | null>(null);
   const [reviewResult, setReviewResult] = useState<TestResult | null>(null);
+  const [submitTarget, setSubmitTarget] = useState<AssignmentItem | null>(null);
+  const [subContent, setSubContent] = useState('');
+  const [subLink, setSubLink] = useState('');
 
   const ranksMap = useMemo(() => computeDenseRanks(testResults), [testResults]);
 
@@ -113,6 +137,33 @@ export const StudentPortalTab: React.FC<{
   const myTests = tests.filter((t) => t.category === student.category && t.isPublished);
   const myResults = testResults.filter((r) => r.studentId === student.id);
   const awardsCount = myResults.filter((r) => getResultTotals(r).percentage >= 80).length;
+  const today = todayISO();
+
+  const myNotices = notices
+    .filter(
+      (n) =>
+        n.audience === 'Everyone' ||
+        n.audience === 'Students' ||
+        (n.audience === 'Course' && n.targetCourse === student.category)
+    )
+    .sort((a, b) => (a.pinned !== b.pinned ? (a.pinned ? -1 : 1) : b.date.localeCompare(a.date)))
+    .slice(0, 3);
+
+  const mySchedule = timetable.filter(
+    (slot) => slot.course === student.category && (!student.batch || slot.batch === student.batch)
+  );
+  const myAssignments = assignments
+    .filter((a) => a.course === student.category)
+    .sort((a, b) => b.dueDate.localeCompare(a.dueDate));
+  const myMaterials = studyMaterials
+    .filter((m) => m.course === student.category)
+    .sort((a, b) => b.date.localeCompare(a.date));
+  const myInstallments = installments
+    .filter((i) => i.studentId === student.id)
+    .sort((a, b) => a.dueDate.localeCompare(b.dueDate));
+
+  const isSafeUrl = (url?: string) =>
+    Boolean(url && (/^https?:\/\//i.test(url) || url.startsWith('/')));
 
   const isTestWindowOpen = (test: AssessmentTest): boolean => {
     if (!test.enforceWindow) return true;
@@ -339,6 +390,24 @@ export const StudentPortalTab: React.FC<{
         />
       </div>
 
+      {/* Notices Banner */}
+      {myNotices.length > 0 && (
+        <div className="bg-gold-50/70 border border-gold-400/40 rounded-xl p-4 space-y-2.5">
+          {myNotices.map((n) => (
+            <div key={n.id} className="flex items-start gap-2.5">
+              <Pin size={14} className="text-gold-600 shrink-0 mt-0.5" />
+              <div className="min-w-0">
+                <p className="text-xs font-bold text-slate-900">
+                  {n.title}{' '}
+                  <span className="font-normal text-slate-500">· {n.date}{n.priority !== 'Normal' ? ` · ${n.priority}` : ''}</span>
+                </p>
+                <p className="text-xs text-slate-600 mt-0.5">{n.body}</p>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+
       {/* Assessments & Results */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
@@ -505,6 +574,150 @@ export const StudentPortalTab: React.FC<{
         </div>
       </div>
 
+      {/* Schedule & Installments */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+          <div className="px-5 py-4 border-b border-slate-200 flex items-center gap-2">
+            <Calendar size={16} className="text-navy-900" />
+            <h3 className="text-base font-bold text-slate-900">My Class Schedule</h3>
+          </div>
+          {mySchedule.length === 0 ? (
+            <EmptyState title="No schedule posted" description="Your weekly class timetable will appear here once published." />
+          ) : (
+            <div className="divide-y divide-slate-100 text-xs">
+              {mySchedule.map((slot) => (
+                <div key={slot.id} className="px-5 py-3.5 flex items-center justify-between gap-3">
+                  <div>
+                    <p className="font-bold text-slate-900">{slot.topic || slot.course}</p>
+                    <p className="text-slate-500 mt-0.5">{slot.days.join(', ')} · {slot.room} · {slot.instructor}</p>
+                  </div>
+                  <span className="font-mono font-semibold text-navy-900 shrink-0 tabular-nums">
+                    {slot.startTime}–{slot.endTime}
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+
+        <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+          <div className="px-5 py-4 border-b border-slate-200">
+            <h3 className="text-base font-bold text-slate-900">Fee Installment Plan</h3>
+          </div>
+          {myInstallments.length === 0 ? (
+            <EmptyState title="No installments scheduled" description="Scheduled payment milestones from the accounts office appear here." />
+          ) : (
+            <div className="divide-y divide-slate-100 text-xs tabular-nums">
+              {myInstallments.map((inst) => {
+                const isOverdue = inst.status === 'Pending' && inst.dueDate < today;
+                return (
+                  <div key={inst.id} className="px-5 py-3.5 flex items-center justify-between gap-3">
+                    <div>
+                      <p className="font-semibold text-slate-900">{inst.label}</p>
+                      <p className={`font-mono mt-0.5 ${isOverdue ? 'text-rose-700 font-bold' : 'text-slate-500'}`}>
+                        Due {inst.dueDate}{isOverdue ? ' (Overdue)' : ''}
+                      </p>
+                    </div>
+                    <div className="text-right">
+                      <p className="font-mono font-bold text-slate-900">{formatCurrency(inst.amount)}</p>
+                      <p className={`font-semibold ${inst.status === 'Paid' ? 'text-emerald-700' : isOverdue ? 'text-rose-700' : 'text-amber-700'}`}>
+                        {inst.status === 'Paid' ? `Paid (${inst.receiptNo || inst.paidDate})` : isOverdue ? 'Overdue' : 'Pending'}
+                      </p>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Assignments & Study Materials */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+          <div className="px-5 py-4 border-b border-slate-200 flex items-center gap-2">
+            <FileText size={16} className="text-navy-900" />
+            <h3 className="text-base font-bold text-slate-900">My Assignments</h3>
+          </div>
+          {myAssignments.length === 0 ? (
+            <EmptyState title="No assignments yet" description="Homework and lab tasks posted by your instructor will appear here." />
+          ) : (
+            <div className="divide-y divide-slate-100">
+              {myAssignments.map((a) => {
+                const sub = submissions.find((s) => s.assignmentId === a.id && s.studentId === student.id);
+                return (
+                  <div key={a.id} className="p-5 space-y-2">
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="min-w-0">
+                        <h4 className="font-bold text-slate-900 text-sm">{a.title}</h4>
+                        <p className="text-xs text-slate-500 mt-0.5 tabular-nums">
+                          Due {a.dueDate} · {a.maxMarks} marks
+                        </p>
+                      </div>
+                      {sub ? (
+                        <span className={`text-xs font-semibold shrink-0 ${sub.status === 'Graded' ? 'text-emerald-700' : 'text-navy-700'}`}>
+                          {sub.status === 'Graded' ? `${sub.marks}/${a.maxMarks}` : 'Submitted'}
+                        </span>
+                      ) : setSubmissions ? (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSubContent('');
+                            setSubLink('');
+                            setSubmitTarget(a);
+                          }}
+                          className="px-3 py-1.5 text-xs font-semibold text-white bg-navy-900 hover:bg-navy-800 rounded-lg shrink-0"
+                        >
+                          Submit
+                        </button>
+                      ) : null}
+                    </div>
+                    <p className="text-xs text-slate-600">{a.instructions}</p>
+                    {sub?.feedback && (
+                      <p className="text-xs text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-lg px-3 py-2">
+                        <strong>Feedback:</strong> {sub.feedback}
+                      </p>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+
+        <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+          <div className="px-5 py-4 border-b border-slate-200 flex items-center gap-2">
+            <BookOpen size={16} className="text-navy-900" />
+            <h3 className="text-base font-bold text-slate-900">Study Materials</h3>
+          </div>
+          {myMaterials.length === 0 ? (
+            <EmptyState title="No study materials" description="Course notes, slides, and resource links appear here." />
+          ) : (
+            <div className="divide-y divide-slate-100">
+              {myMaterials.map((m) => (
+                <div key={m.id} className="px-5 py-4 flex items-start justify-between gap-3">
+                  <div className="min-w-0">
+                    <p className="text-[11px] font-semibold text-navy-800">{m.type} · {m.date}</p>
+                    <h4 className="font-bold text-slate-900 text-sm mt-0.5">{m.title}</h4>
+                    <p className="text-xs text-slate-600 mt-1">{m.description}</p>
+                  </div>
+                  {isSafeUrl(m.url) && (
+                    <a
+                      href={m.url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold text-navy-900 bg-slate-100 hover:bg-slate-200 rounded-lg shrink-0"
+                    >
+                      Open <ExternalLink size={12} />
+                    </a>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+
       {receiptModal && (
         <PaymentReceiptModal receipt={receiptModal} settings={settings} onClose={() => setReceiptModal(null)} />
       )}
@@ -563,6 +776,79 @@ export const StudentPortalTab: React.FC<{
               );
             })}
           </div>
+        </Modal>
+      )}
+      {submitTarget && setSubmissions && (
+        <Modal
+          title={`Submit: ${submitTarget.title}`}
+          subtitle={`Due ${submitTarget.dueDate} · Max Marks: ${submitTarget.maxMarks}`}
+          onClose={() => setSubmitTarget(null)}
+          size="md"
+          footer={
+            <>
+              <button
+                type="button"
+                onClick={() => setSubmitTarget(null)}
+                className="px-4 py-2 text-xs font-semibold text-slate-700 bg-white border border-slate-300 rounded-lg"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                form="student-submit-form"
+                className="px-4 py-2 text-xs font-semibold text-white bg-navy-900 rounded-lg"
+              >
+                Turn In Assignment
+              </button>
+            </>
+          }
+        >
+          <form
+            id="student-submit-form"
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (!subContent.trim()) return;
+              const nextId = submissions.length > 0 ? Math.max(...submissions.map((s) => s.id)) + 1 : 5501;
+              setSubmissions((prev) => [
+                {
+                  id: nextId,
+                  assignmentId: submitTarget.id,
+                  studentId: student.id,
+                  submittedDate: today,
+                  content: subContent.trim(),
+                  linkUrl: subLink.trim() || undefined,
+                  status: 'Submitted',
+                },
+                ...prev,
+              ]);
+              logActivity(`Submitted assignment "${submitTarget.title}"`, 'success');
+              notify('Assignment submitted successfully.', 'success');
+              setSubmitTarget(null);
+            }}
+            className="space-y-4 text-sm"
+          >
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">Your Answer / Notes *</label>
+              <textarea
+                rows={5}
+                required
+                value={subContent}
+                onChange={(e) => setSubContent(e.target.value)}
+                placeholder="Write your completed solution or summary..."
+                className="w-full px-3 py-2 border border-slate-300 rounded-lg resize-none"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">Project / Document Link (optional)</label>
+              <input
+                type="url"
+                value={subLink}
+                onChange={(e) => setSubLink(e.target.value)}
+                placeholder="https://drive.google.com/..."
+                className="w-full px-3 py-2 border border-slate-300 rounded-lg text-xs"
+              />
+            </div>
+          </form>
         </Modal>
       )}
     </div>

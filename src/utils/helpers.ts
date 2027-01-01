@@ -22,12 +22,22 @@ export const DEFAULT_ADMIN_PERMISSIONS: Permissions = {
   studentsRead: true,
   studentsWrite: true,
   studentsDelete: true,
+  inquiriesRead: true,
+  inquiriesWrite: true,
   attendanceRead: true,
   attendanceWrite: true,
+  timetableRead: true,
+  timetableWrite: true,
   feesRead: true,
   feesWrite: true,
+  hrRead: true,
+  hrWrite: true,
   assessmentsRead: true,
   assessmentsWrite: true,
+  assignmentsRead: true,
+  assignmentsWrite: true,
+  noticesRead: true,
+  noticesWrite: true,
   reportsRead: true,
 };
 
@@ -36,12 +46,22 @@ export const DEFAULT_TEACHER_PERMISSIONS: Permissions = {
   studentsRead: true,
   studentsWrite: true,
   studentsDelete: false,
+  inquiriesRead: true,
+  inquiriesWrite: false,
   attendanceRead: true,
   attendanceWrite: true,
+  timetableRead: true,
+  timetableWrite: false,
   feesRead: false,
   feesWrite: false,
+  hrRead: false,
+  hrWrite: false,
   assessmentsRead: true,
   assessmentsWrite: true,
+  assignmentsRead: true,
+  assignmentsWrite: true,
+  noticesRead: true,
+  noticesWrite: true,
   reportsRead: true,
 };
 
@@ -49,13 +69,10 @@ export const hasPerm = (user: UserAccount | null, permKey: PermissionKey): boole
   if (!user) return false;
   if (user.role === 'super_admin') return true;
   if (!user.permissions) {
-    return (
-      permKey === 'studentsRead' ||
-      permKey === 'attendanceRead' ||
-      permKey === 'attendanceWrite' ||
-      permKey === 'assessmentsRead' ||
-      permKey === 'assessmentsWrite'
-    );
+    return DEFAULT_TEACHER_PERMISSIONS[permKey] ?? false;
+  }
+  if (user.permissions[permKey] === undefined) {
+    return DEFAULT_TEACHER_PERMISSIONS[permKey] ?? false;
   }
   return Boolean(user.permissions[permKey]);
 };
@@ -234,9 +251,30 @@ export interface BackupPayload {
   transactions?: LedgerTransaction[];
   feePayments?: FeePayment[];
   attendance?: AttendanceRecord[];
+  inquiries?: unknown[];
+  timetable?: unknown[];
+  assignments?: unknown[];
+  submissions?: unknown[];
+  studyMaterials?: unknown[];
+  staffProfiles?: unknown[];
+  payrollRecords?: unknown[];
+  installments?: unknown[];
+  recurringExpenses?: unknown[];
+  notices?: unknown[];
   logs?: AuditLog[];
   backupDate?: string;
 }
+
+export const currentMonthKey = (): string => new Date().toISOString().slice(0, 7);
+
+export const timeRangesOverlap = (
+  startA: string,
+  endA: string,
+  startB: string,
+  endB: string
+): boolean => {
+  return startA < endB && startB < endA;
+};
 
 export const parseStudentCsv = (
   csvText: string,

@@ -1,7 +1,10 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Activity,
+  Bell,
+  BookOpen,
   Briefcase,
+  Calendar,
   CalendarCheck,
   ClipboardList,
   Database,
@@ -10,38 +13,61 @@ import {
   GraduationCap,
   LogOut,
   Menu,
+  Search,
   Settings,
   ShieldCheck,
+  UserPlus,
   Users,
+  Wallet,
   X,
 } from 'lucide-react';
 import {
+  AcademyNotice,
   AcademySettings,
   AssessmentTest,
+  AssignmentItem,
+  AssignmentSubmission,
   AttendanceRecord,
   AuditLog,
   ConfirmOptions,
   CourseItem,
+  FeeInstallment,
   FeePayment,
+  InquiryLead,
   LedgerTransaction,
   LogType,
   McqItem,
+  PayrollRecord,
+  RecurringExpense,
+  StaffProfile,
   Student,
+  StudyMaterial,
   TabId,
   TestResult,
+  TimetableSlot,
   ToastMessage,
   UserAccount,
 } from './types';
 import {
+  DEFAULT_ASSIGNMENTS,
   DEFAULT_ATTENDANCE,
   DEFAULT_COURSES,
   DEFAULT_FEE_PAYMENTS,
+  DEFAULT_INQUIRIES,
+  DEFAULT_INSTALLMENTS,
   DEFAULT_LOGS,
   DEFAULT_MCQS,
+  DEFAULT_NOTICES,
+  DEFAULT_PAYROLL_RECORDS,
+  DEFAULT_RECURRING_EXPENSES,
   DEFAULT_SETTINGS,
+  DEFAULT_STAFF_PROFILES,
   DEFAULT_STUDENTS,
+  DEFAULT_STUDY_MATERIALS,
+  DEFAULT_SUBMISSIONS,
   DEFAULT_TESTS,
   DEFAULT_TEST_RESULTS,
+  DEFAULT_TIMETABLE,
   DEFAULT_TRANSACTIONS,
   DEFAULT_USERS,
 } from './data/defaults';
@@ -65,15 +91,21 @@ import {
 import { LicenseScreen, LoginScreen } from './components/AuthViews';
 import { DashboardTab } from './components/DashboardTab';
 import { StudentsTab } from './components/StudentsTab';
+import { InquiriesTab } from './components/InquiriesTab';
 import { AttendanceTab } from './components/AttendanceTab';
+import { TimetableTab } from './components/TimetableTab';
 import { FeesTab } from './components/FeesTab';
 import { FinancesTab } from './components/FinancesTab';
+import { HRPayrollTab } from './components/HRPayrollTab';
 import { AssessmentsTab } from './components/AssessmentsTab';
+import { AssignmentsTab } from './components/AssignmentsTab';
+import { NoticesTab } from './components/NoticesTab';
 import { StudentPortalTab } from './components/StudentPortalTab';
 import { ReportsTab } from './components/ReportsTab';
 import { SettingsTab } from './components/SettingsTab';
 import { LogsTab } from './components/LogsTab';
 import { ProfileTab } from './components/ProfileTab';
+import { CommandPalette } from './components/CommandPalette';
 
 type FileHandleLike = {
   createWritable: () => Promise<{
@@ -125,6 +157,16 @@ export default function App() {
   const [tests, setTests] = useState<AssessmentTest[]>(() => loadStorage('tca_tests', DEFAULT_TESTS));
   const [testResults, setTestResults] = useState<TestResult[]>(() => loadStorage('tca_testResults', DEFAULT_TEST_RESULTS));
   const [transactions, setTransactions] = useState<LedgerTransaction[]>(() => loadStorage('tca_transactions', DEFAULT_TRANSACTIONS));
+  const [inquiries, setInquiries] = useState<InquiryLead[]>(() => loadStorage('tca_inquiries', DEFAULT_INQUIRIES));
+  const [timetable, setTimetable] = useState<TimetableSlot[]>(() => loadStorage('tca_timetable', DEFAULT_TIMETABLE));
+  const [assignments, setAssignments] = useState<AssignmentItem[]>(() => loadStorage('tca_assignments', DEFAULT_ASSIGNMENTS));
+  const [submissions, setSubmissions] = useState<AssignmentSubmission[]>(() => loadStorage('tca_submissions', DEFAULT_SUBMISSIONS));
+  const [studyMaterials, setStudyMaterials] = useState<StudyMaterial[]>(() => loadStorage('tca_studyMaterials', DEFAULT_STUDY_MATERIALS));
+  const [staffProfiles, setStaffProfiles] = useState<StaffProfile[]>(() => loadStorage('tca_staffProfiles', DEFAULT_STAFF_PROFILES));
+  const [payrollRecords, setPayrollRecords] = useState<PayrollRecord[]>(() => loadStorage('tca_payrollRecords', DEFAULT_PAYROLL_RECORDS));
+  const [installments, setInstallments] = useState<FeeInstallment[]>(() => loadStorage('tca_installments', DEFAULT_INSTALLMENTS));
+  const [recurringExpenses, setRecurringExpenses] = useState<RecurringExpense[]>(() => loadStorage('tca_recurringExpenses', DEFAULT_RECURRING_EXPENSES));
+  const [notices, setNotices] = useState<AcademyNotice[]>(() => loadStorage('tca_notices', DEFAULT_NOTICES));
   const [logs, setLogs] = useState<AuditLog[]>(() => loadStorage('tca_logs', DEFAULT_LOGS));
 
   const [currentUser, setCurrentUser] = useState<UserAccount | null>(() => loadStorage('tca_currentUser', null));
@@ -137,6 +179,7 @@ export default function App() {
 
   // UI states
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const [commandOpen, setCommandOpen] = useState(false);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
   const [confirmOptions, setConfirmOptions] = useState<ConfirmOptions | null>(null);
 
@@ -184,8 +227,51 @@ export default function App() {
     localStorage.setItem('tca_tests', JSON.stringify(tests));
     localStorage.setItem('tca_testResults', JSON.stringify(testResults));
     localStorage.setItem('tca_transactions', JSON.stringify(transactions));
+    localStorage.setItem('tca_inquiries', JSON.stringify(inquiries));
+    localStorage.setItem('tca_timetable', JSON.stringify(timetable));
+    localStorage.setItem('tca_assignments', JSON.stringify(assignments));
+    localStorage.setItem('tca_submissions', JSON.stringify(submissions));
+    localStorage.setItem('tca_studyMaterials', JSON.stringify(studyMaterials));
+    localStorage.setItem('tca_staffProfiles', JSON.stringify(staffProfiles));
+    localStorage.setItem('tca_payrollRecords', JSON.stringify(payrollRecords));
+    localStorage.setItem('tca_installments', JSON.stringify(installments));
+    localStorage.setItem('tca_recurringExpenses', JSON.stringify(recurringExpenses));
+    localStorage.setItem('tca_notices', JSON.stringify(notices));
     localStorage.setItem('tca_logs', JSON.stringify(logs));
-  }, [academySettings, courses, users, students, feePayments, attendance, mcqBank, tests, testResults, transactions, logs]);
+  }, [
+    academySettings,
+    courses,
+    users,
+    students,
+    feePayments,
+    attendance,
+    mcqBank,
+    tests,
+    testResults,
+    transactions,
+    inquiries,
+    timetable,
+    assignments,
+    submissions,
+    studyMaterials,
+    staffProfiles,
+    payrollRecords,
+    installments,
+    recurringExpenses,
+    notices,
+    logs,
+  ]);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setCommandOpen((prev) => !prev);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
 
   useEffect(() => {
     localStorage.setItem('tca_currentUser', JSON.stringify(currentUser));
@@ -206,10 +292,42 @@ export default function App() {
       tests,
       testResults,
       transactions,
+      inquiries,
+      timetable,
+      assignments,
+      submissions,
+      studyMaterials,
+      staffProfiles,
+      payrollRecords,
+      installments,
+      recurringExpenses,
+      notices,
       logs,
       backupDate: new Date().toISOString(),
     }),
-    [academySettings, courses, users, students, feePayments, attendance, mcqBank, tests, testResults, transactions, logs]
+    [
+      academySettings,
+      courses,
+      users,
+      students,
+      feePayments,
+      attendance,
+      mcqBank,
+      tests,
+      testResults,
+      transactions,
+      inquiries,
+      timetable,
+      assignments,
+      submissions,
+      studyMaterials,
+      staffProfiles,
+      payrollRecords,
+      installments,
+      recurringExpenses,
+      notices,
+      logs,
+    ]
   );
 
   const writeDbHandle = useCallback(
@@ -277,6 +395,16 @@ export default function App() {
       if (Array.isArray(payload.tests)) setTests(payload.tests);
       if (Array.isArray(payload.testResults)) setTestResults(payload.testResults);
       if (Array.isArray(payload.transactions)) setTransactions(payload.transactions);
+      if (Array.isArray(payload.inquiries)) setInquiries(payload.inquiries as InquiryLead[]);
+      if (Array.isArray(payload.timetable)) setTimetable(payload.timetable as TimetableSlot[]);
+      if (Array.isArray(payload.assignments)) setAssignments(payload.assignments as AssignmentItem[]);
+      if (Array.isArray(payload.submissions)) setSubmissions(payload.submissions as AssignmentSubmission[]);
+      if (Array.isArray(payload.studyMaterials)) setStudyMaterials(payload.studyMaterials as StudyMaterial[]);
+      if (Array.isArray(payload.staffProfiles)) setStaffProfiles(payload.staffProfiles as StaffProfile[]);
+      if (Array.isArray(payload.payrollRecords)) setPayrollRecords(payload.payrollRecords as PayrollRecord[]);
+      if (Array.isArray(payload.installments)) setInstallments(payload.installments as FeeInstallment[]);
+      if (Array.isArray(payload.recurringExpenses)) setRecurringExpenses(payload.recurringExpenses as RecurringExpense[]);
+      if (Array.isArray(payload.notices)) setNotices(payload.notices as AcademyNotice[]);
       if (Array.isArray(payload.logs)) setLogs(payload.logs);
       logActivity('Restored portal records from JSON backup file.', 'warning');
       notify('Backup restored successfully.', 'success');
@@ -319,13 +447,66 @@ export default function App() {
     setTests(DEFAULT_TESTS);
     setTestResults(DEFAULT_TEST_RESULTS);
     setTransactions(DEFAULT_TRANSACTIONS);
+    setInquiries(DEFAULT_INQUIRIES);
+    setTimetable(DEFAULT_TIMETABLE);
+    setAssignments(DEFAULT_ASSIGNMENTS);
+    setSubmissions(DEFAULT_SUBMISSIONS);
+    setStudyMaterials(DEFAULT_STUDY_MATERIALS);
+    setStaffProfiles(DEFAULT_STAFF_PROFILES);
+    setPayrollRecords(DEFAULT_PAYROLL_RECORDS);
+    setInstallments(DEFAULT_INSTALLMENTS);
+    setRecurringExpenses(DEFAULT_RECURRING_EXPENSES);
+    setNotices(DEFAULT_NOTICES);
     setLogs([
       { id: Date.now(), action: 'Portal reset to default sample records.', user: currentUser?.username || 'System', time: new Date().toLocaleString(), type: 'warning' },
     ]);
     notify('Portal reset to sample data.', 'info');
   };
 
-  // Course CRUD with cascading rename across students, faculty, MCQs, tests, attendance, receipts
+  const handleConvertLead = (lead: InquiryLead) => {
+    const course = courses.find((c) => c.name === lead.course) || courses[0];
+    const nextId = students.length > 0 ? Math.max(...students.map((s) => s.id)) + 1 : 1001;
+    const newStudent: Student = {
+      id: nextId,
+      name: lead.name,
+      fname: 'Guardian',
+      phone: lead.phone,
+      gender: 'Male',
+      category: lead.course,
+      duration: course?.duration || '3 Months',
+      batch: 'Morning',
+      totalFee: course?.defaultFee || 15000,
+      discount: 0,
+      paid: 0,
+      enrollDate: todayISO(),
+      status: 'Active',
+      notes: lead.notes ? `Converted from inquiry #${lead.id}: ${lead.notes}` : `Converted from inquiry #${lead.id}`,
+    };
+    setStudents((prev) => [newStudent, ...prev]);
+    setUsers((prev) => [
+      ...prev,
+      {
+        id: Date.now(),
+        username: `std_${nextId}`,
+        password: '123',
+        role: 'student',
+        name: lead.name,
+        email: lead.email || '',
+        phone: lead.phone,
+        studentId: nextId,
+        active: true,
+      },
+    ]);
+    setInquiries((prev) =>
+      prev.map((i) =>
+        i.id === lead.id ? { ...i, status: 'Converted', convertedStudentId: nextId } : i
+      )
+    );
+    logActivity(`Converted inquiry #${lead.id} (${lead.name}) to Student #${nextId} (login: std_${nextId})`, 'success');
+    notify(`Enrolled ${lead.name} as #${nextId}. Login: std_${nextId} / 123`, 'success');
+  };
+
+  // Course CRUD with cascading rename across all linked modules
   const handleAddCourse = (course: Omit<CourseItem, 'id'>) => {
     setCourses((prev) => [...prev, { ...course, id: `course-${Date.now()}` }]);
     logActivity(`Added course: ${course.name}`, 'success');
@@ -341,6 +522,12 @@ export default function App() {
       setTests((prev) => prev.map((t) => (t.category === oldName ? { ...t, category: updated.name } : t)));
       setAttendance((prev) => prev.map((a) => (a.course === oldName ? { ...a, course: updated.name } : a)));
       setFeePayments((prev) => prev.map((p) => (p.course === oldName ? { ...p, course: updated.name } : p)));
+      setInquiries((prev) => prev.map((i) => (i.course === oldName ? { ...i, course: updated.name } : i)));
+      setTimetable((prev) => prev.map((t) => (t.course === oldName ? { ...t, course: updated.name } : t)));
+      setAssignments((prev) => prev.map((a) => (a.course === oldName ? { ...a, course: updated.name } : a)));
+      setStudyMaterials((prev) => prev.map((m) => (m.course === oldName ? { ...m, course: updated.name } : m)));
+      setNotices((prev) => prev.map((n) => (n.targetCourse === oldName ? { ...n, targetCourse: updated.name } : n)));
+      setStaffProfiles((prev) => prev.map((st) => (st.department === oldName ? { ...st, department: updated.name } : st)));
       logActivity(`Renamed course "${oldName}" to "${updated.name}" across all records.`, 'warning');
       notify(`Course renamed to "${updated.name}".`, 'success');
     } else {
@@ -419,11 +606,16 @@ export default function App() {
         ]
       : [
           { id: 'dashboard', label: 'Dashboard', icon: Activity, show: true, section: 'main' },
+          { id: 'inquiries', label: 'Admissions CRM', icon: UserPlus, show: hasPerm(currentUser, 'inquiriesRead'), section: 'main' },
           { id: 'students', label: 'Students', icon: Users, show: hasPerm(currentUser, 'studentsRead'), section: 'main' },
           { id: 'attendance', label: 'Attendance', icon: CalendarCheck, show: hasPerm(currentUser, 'attendanceRead'), section: 'main' },
+          { id: 'timetable', label: 'Timetable', icon: Calendar, show: hasPerm(currentUser, 'timetableRead'), section: 'main' },
+          { id: 'assignments', label: 'Assignments', icon: BookOpen, show: hasPerm(currentUser, 'assignmentsRead'), section: 'main' },
+          { id: 'assessments', label: 'Assessments', icon: ClipboardList, show: hasPerm(currentUser, 'assessmentsRead'), section: 'main' },
           { id: 'fees', label: 'Fee Collection', icon: DollarSign, show: hasPerm(currentUser, 'feesRead'), section: 'main' },
           { id: 'finances', label: 'Income & Expenses', icon: Briefcase, show: hasPerm(currentUser, 'viewRevenue'), section: 'main' },
-          { id: 'assessments', label: 'Assessments', icon: ClipboardList, show: hasPerm(currentUser, 'assessmentsRead'), section: 'main' },
+          { id: 'hr_payroll', label: 'HR & Payroll', icon: Wallet, show: hasPerm(currentUser, 'hrRead'), section: 'main' },
+          { id: 'notices', label: 'Notice Board', icon: Bell, show: hasPerm(currentUser, 'noticesRead'), section: 'main' },
           { id: 'reports', label: 'Reports', icon: FileText, show: hasPerm(currentUser, 'reportsRead'), section: 'system' },
           { id: 'profile', label: 'Profile & Security', icon: ShieldCheck, show: true, section: 'system' },
           { id: 'settings', label: 'Settings', icon: Settings, show: currentUser.role === 'super_admin', section: 'system' },
@@ -564,6 +756,18 @@ export default function App() {
           </div>
 
           <div className="flex items-center gap-2.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => setCommandOpen(true)}
+              className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-medium text-slate-600 bg-slate-100 hover:bg-slate-200 border border-slate-200 transition-colors whitespace-nowrap shrink-0"
+              aria-label="Quick search"
+            >
+              <Search size={13} />
+              <span className="hidden sm:inline">Search...</span>
+              <kbd className="hidden md:inline font-mono text-[10px] text-slate-400 bg-white px-1 py-0.5 rounded border border-slate-200">
+                ⌘K
+              </kbd>
+            </button>
             {currentUser.role === 'super_admin' && (
               <button
                 type="button"
@@ -605,8 +809,26 @@ export default function App() {
               transactions={transactions}
               attendance={attendance}
               testResults={testResults}
+              inquiries={inquiries}
+              installments={installments}
+              notices={notices}
+              staffProfiles={staffProfiles}
+              payrollRecords={payrollRecords}
               currentUser={currentUser}
               onNavigate={selectTab}
+            />
+          )}
+
+          {activeTab === 'inquiries' && currentUser.role !== 'student' && hasPerm(currentUser, 'inquiriesRead') && (
+            <InquiriesTab
+              inquiries={inquiries}
+              setInquiries={setInquiries}
+              courses={courses}
+              currentUser={currentUser}
+              onConvertLead={handleConvertLead}
+              logActivity={logActivity}
+              notify={notify}
+              confirmAction={setConfirmOptions}
             />
           )}
 
@@ -641,17 +863,49 @@ export default function App() {
             />
           )}
 
+          {activeTab === 'timetable' && currentUser.role !== 'student' && hasPerm(currentUser, 'timetableRead') && (
+            <TimetableTab
+              timetable={timetable}
+              setTimetable={setTimetable}
+              courses={courses}
+              currentUser={currentUser}
+              logActivity={logActivity}
+              notify={notify}
+              confirmAction={setConfirmOptions}
+            />
+          )}
+
+          {activeTab === 'assignments' && currentUser.role !== 'student' && hasPerm(currentUser, 'assignmentsRead') && (
+            <AssignmentsTab
+              assignments={assignments}
+              setAssignments={setAssignments}
+              submissions={submissions}
+              setSubmissions={setSubmissions}
+              studyMaterials={studyMaterials}
+              setStudyMaterials={setStudyMaterials}
+              courses={courses}
+              students={students}
+              currentUser={currentUser}
+              logActivity={logActivity}
+              notify={notify}
+              confirmAction={setConfirmOptions}
+            />
+          )}
+
           {activeTab === 'fees' && currentUser.role !== 'student' && hasPerm(currentUser, 'feesRead') && (
             <FeesTab
               students={students}
               setStudents={setStudents}
               feePayments={feePayments}
               setFeePayments={setFeePayments}
+              installments={installments}
+              setInstallments={setInstallments}
               setTransactions={setTransactions}
               currentUser={currentUser}
               settings={academySettings}
               logActivity={logActivity}
               notify={notify}
+              confirmAction={setConfirmOptions}
             />
           )}
 
@@ -659,6 +913,38 @@ export default function App() {
             <FinancesTab
               transactions={transactions}
               setTransactions={setTransactions}
+              recurringExpenses={recurringExpenses}
+              setRecurringExpenses={setRecurringExpenses}
+              logActivity={logActivity}
+              notify={notify}
+              confirmAction={setConfirmOptions}
+            />
+          )}
+
+          {activeTab === 'hr_payroll' && currentUser.role !== 'student' && hasPerm(currentUser, 'hrRead') && (
+            <HRPayrollTab
+              staffProfiles={staffProfiles}
+              setStaffProfiles={setStaffProfiles}
+              payrollRecords={payrollRecords}
+              setPayrollRecords={setPayrollRecords}
+              transactions={transactions}
+              setTransactions={setTransactions}
+              courses={courses}
+              settings={academySettings}
+              currentUser={currentUser}
+              logActivity={logActivity}
+              notify={notify}
+              confirmAction={setConfirmOptions}
+            />
+          )}
+
+          {activeTab === 'notices' && currentUser.role !== 'student' && hasPerm(currentUser, 'noticesRead') && (
+            <NoticesTab
+              notices={notices}
+              setNotices={setNotices}
+              courses={courses}
+              settings={academySettings}
+              currentUser={currentUser}
               logActivity={logActivity}
               notify={notify}
               confirmAction={setConfirmOptions}
@@ -747,7 +1033,14 @@ export default function App() {
               testResults={testResults}
               setTestResults={setTestResults}
               feePayments={feePayments}
+              installments={installments}
               attendance={attendance}
+              timetable={timetable}
+              assignments={assignments}
+              submissions={submissions}
+              setSubmissions={setSubmissions}
+              studyMaterials={studyMaterials}
+              notices={notices}
               settings={academySettings}
               logActivity={logActivity}
               notify={notify}
@@ -767,6 +1060,18 @@ export default function App() {
           )}
         </main>
       </div>
+
+      <CommandPalette
+        open={commandOpen}
+        onClose={() => setCommandOpen(false)}
+        navItems={navItems.filter((n) => n.show).map((n) => ({ id: n.id, label: n.label }))}
+        students={students}
+        feePayments={feePayments}
+        inquiries={inquiries}
+        tests={tests}
+        staffProfiles={staffProfiles}
+        onNavigate={selectTab}
+      />
 
       <OfflineIndicator />
       <ToastContainer toasts={toasts} onDismiss={dismissToast} />

@@ -37,20 +37,35 @@ const PERMISSION_GROUPS: { title: string; items: { key: PermissionKey; label: st
     ],
   },
   {
-    title: 'Students & Attendance',
+    title: 'Students, Admissions & Attendance',
     items: [
       { key: 'studentsRead', label: 'View student directory' },
       { key: 'studentsWrite', label: 'Enroll new students and edit records' },
       { key: 'studentsDelete', label: 'Permanently delete student records' },
+      { key: 'inquiriesRead', label: 'View admissions inquiries CRM' },
+      { key: 'inquiriesWrite', label: 'Add, update, and convert inquiry leads' },
       { key: 'attendanceRead', label: 'View attendance register and summaries' },
       { key: 'attendanceWrite', label: 'Mark and update daily attendance' },
     ],
   },
   {
-    title: 'Fee Collection',
+    title: 'Timetable, Assignments & Notices',
     items: [
-      { key: 'feesRead', label: 'View fee accounts and pending balances' },
-      { key: 'feesWrite', label: 'Record payments and issue receipts' },
+      { key: 'timetableRead', label: 'View weekly class timetable' },
+      { key: 'timetableWrite', label: 'Create and edit timetable slots' },
+      { key: 'assignmentsRead', label: 'View assignments and study materials' },
+      { key: 'assignmentsWrite', label: 'Post assignments, grade work, and add materials' },
+      { key: 'noticesRead', label: 'View notice board circulars' },
+      { key: 'noticesWrite', label: 'Publish, pin, and delete notices' },
+    ],
+  },
+  {
+    title: 'Fee Collection & HR Payroll',
+    items: [
+      { key: 'feesRead', label: 'View fee accounts, installments, and pending balances' },
+      { key: 'feesWrite', label: 'Record payments, schedule installments, and issue receipts' },
+      { key: 'hrRead', label: 'View staff directory and monthly payroll' },
+      { key: 'hrWrite', label: 'Manage staff profiles, generate payroll, and mark paid' },
     ],
   },
   {

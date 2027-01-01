@@ -1,9 +1,14 @@
 import React, { useMemo } from 'react';
-import { ArrowRight } from 'lucide-react';
+import { AlertTriangle, ArrowRight, Award, Bell, CalendarCheck, DollarSign, Pin, UserPlus, Users } from 'lucide-react';
 import {
+  AcademyNotice,
   AttendanceRecord,
   CourseItem,
+  FeeInstallment,
+  InquiryLead,
   LedgerTransaction,
+  PayrollRecord,
+  StaffProfile,
   Student,
   TabId,
   TestResult,
@@ -11,6 +16,7 @@ import {
 } from '../types';
 import {
   formatCurrency,
+  getResultTotals,
   getStudentArrears,
   getStudentNetFee,
   hasPerm,
@@ -24,12 +30,30 @@ export const DashboardTab: React.FC<{
   transactions: LedgerTransaction[];
   attendance: AttendanceRecord[];
   testResults: TestResult[];
+  inquiries?: InquiryLead[];
+  installments?: FeeInstallment[];
+  notices?: AcademyNotice[];
+  staffProfiles?: StaffProfile[];
+  payrollRecords?: PayrollRecord[];
   currentUser: UserAccount;
   onNavigate: (tab: TabId) => void;
-}> = ({ students, courses, transactions, attendance, testResults, currentUser, onNavigate }) => {
+}> = ({
+  students,
+  courses,
+  transactions,
+  attendance,
+  testResults,
+  inquiries = [],
+  installments = [],
+  notices = [],
+  currentUser,
+  onNavigate,
+}) => {
   const canViewRevenue = hasPerm(currentUser, 'viewRevenue');
   const canReadFees = hasPerm(currentUser, 'feesRead');
   const canReadAttendance = hasPerm(currentUser, 'attendanceRead');
+  const canReadInquiries = hasPerm(currentUser, 'inquiriesRead');
+  const today = todayISO();
 
   const scopedStudents = useMemo(
     () =>
@@ -137,6 +161,47 @@ export const DashboardTab: React.FC<{
     [scopedStudents]
   );
 
+  const pinnedNotices = useMemo(
+    () =>
+      notices
+        .filter((n) => n.pinned && (n.audience === 'Everyone' || n.audience === 'Faculty'))
+        .slice(0, 2),
+    [notices]
+  );
+
+  const alerts = useMemo(() => {
+    const overdueInst = installments.filter((i) => i.status === 'Pending' && i.dueDate < today);
+    const dueFollowUps = inquiries.filter(
+      (i) => i.status !== 'Converted' && i.status !== 'Lost' && i.followUpDate <= today
+    );
+    const lowAttendanceStudents = scopedStudents.filter((s) => {
+      const recs = attendance.filter((a) => a.studentId === s.id);
+      if (recs.length < 3) return false;
+      const present = recs.filter((a) => a.status === 'Present' || a.status === 'Late').length;
+      return (present / recs.length) * 100 < 75;
+    });
+    return { overdueInst, dueFollowUps, lowAttendanceStudents };
+  }, [installments, inquiries, scopedStudents, attendance, today]);
+
+  const topPerformers = useMemo(() => {
+    const byStudent = new Map<number, { obtained: number; max: number; tests: number }>();
+    testResults.forEach((r) => {
+      if (!scopedStudents.some((s) => s.id === r.studentId)) return;
+      const t = getResultTotals(r);
+      const cur = byStudent.get(r.studentId) || { obtained: 0, max: 0, tests: 0 };
+      byStudent.set(r.studentId, { obtained: cur.obtained + t.obtained, max: cur.max + t.max, tests: cur.tests + 1 });
+    });
+    return Array.from(byStudent.entries())
+      .map(([studentId, agg]) => ({
+        student: scopedStudents.find((s) => s.id === studentId),
+        pct: agg.max > 0 ? (agg.obtained / agg.max) * 100 : 0,
+        tests: agg.tests,
+      }))
+      .filter((x) => x.student)
+      .sort((a, b) => b.pct - a.pct)
+      .slice(0, 5);
+  }, [testResults, scopedStudents]);
+
   return (
     <div className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
@@ -148,9 +213,130 @@ export const DashboardTab: React.FC<{
           </p>
         </div>
         <div className="text-xs text-slate-500 tabular-nums">
-          {todayISO()} · {testResults.length} recorded assessments
+          {today} · {testResults.length} recorded assessments
         </div>
       </div>
+
+      {/* Quick Actions Strip */}
+      <div className="flex flex-wrap items-center gap-2">
+        {hasPerm(currentUser, 'studentsWrite') && (
+          <button
+            type="button"
+            onClick={() => onNavigate('students')}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-navy-900 hover:bg-navy-800 rounded-lg whitespace-nowrap"
+          >
+            <Users size={13} /> Enroll Student
+          </button>
+        )}
+        {canReadInquiries && (
+          <button
+            type="button"
+            onClick={() => onNavigate('inquiries')}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-lg whitespace-nowrap"
+          >
+            <UserPlus size={13} /> Admissions CRM
+          </button>
+        )}
+        {canReadAttendance && (
+          <button
+            type="button"
+            onClick={() => onNavigate('attendance')}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-lg whitespace-nowrap"
+          >
+            <CalendarCheck size={13} /> Mark Attendance
+          </button>
+        )}
+        {canReadFees && (
+          <button
+            type="button"
+            onClick={() => onNavigate('fees')}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-lg whitespace-nowrap"
+          >
+            <DollarSign size={13} /> Collect Fees
+          </button>
+        )}
+        {hasPerm(currentUser, 'noticesWrite') && (
+          <button
+            type="button"
+            onClick={() => onNavigate('notices')}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-lg whitespace-nowrap"
+          >
+            <Bell size={13} /> Post Notice
+          </button>
+        )}
+      </div>
+
+      {/* Pinned Notices */}
+      {pinnedNotices.length > 0 && (
+        <div className="bg-gold-50/70 border border-gold-400/40 rounded-xl p-4 space-y-2">
+          {pinnedNotices.map((n) => (
+            <div key={n.id} className="flex items-start justify-between gap-3">
+              <div className="flex items-start gap-2.5 min-w-0">
+                <Pin size={15} className="text-gold-600 shrink-0 mt-0.5" />
+                <div className="min-w-0">
+                  <p className="text-xs font-bold text-slate-900">
+                    {n.title}{' '}
+                    <span className="font-normal text-slate-500">· {n.date}</span>
+                  </p>
+                  <p className="text-xs text-slate-600 mt-0.5 line-clamp-1">{n.body}</p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => onNavigate('notices')}
+                className="text-xs font-semibold text-navy-900 hover:underline shrink-0"
+              >
+                View
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {/* Actionable Alerts */}
+      {(alerts.overdueInst.length > 0 || alerts.dueFollowUps.length > 0 || alerts.lowAttendanceStudents.length > 0) && (
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          {canReadFees && alerts.overdueInst.length > 0 && (
+            <button
+              type="button"
+              onClick={() => onNavigate('fees')}
+              className="bg-white border border-rose-200 rounded-xl p-4 text-left hover:bg-rose-50/50 transition-colors flex items-center gap-3"
+            >
+              <AlertTriangle size={18} className="text-rose-600 shrink-0" />
+              <div className="min-w-0">
+                <p className="text-xs font-bold text-rose-800">{alerts.overdueInst.length} Overdue Installment(s)</p>
+                <p className="text-[11px] text-slate-500 truncate">Click to review in Fee Collection</p>
+              </div>
+            </button>
+          )}
+          {canReadInquiries && alerts.dueFollowUps.length > 0 && (
+            <button
+              type="button"
+              onClick={() => onNavigate('inquiries')}
+              className="bg-white border border-amber-200 rounded-xl p-4 text-left hover:bg-amber-50/50 transition-colors flex items-center gap-3"
+            >
+              <UserPlus size={18} className="text-amber-600 shrink-0" />
+              <div className="min-w-0">
+                <p className="text-xs font-bold text-amber-800">{alerts.dueFollowUps.length} Inquiry Follow-up(s) Due</p>
+                <p className="text-[11px] text-slate-500 truncate">Open Admissions CRM</p>
+              </div>
+            </button>
+          )}
+          {canReadAttendance && alerts.lowAttendanceStudents.length > 0 && (
+            <button
+              type="button"
+              onClick={() => onNavigate('attendance')}
+              className="bg-white border border-slate-200 rounded-xl p-4 text-left hover:bg-slate-50 transition-colors flex items-center gap-3"
+            >
+              <CalendarCheck size={18} className="text-navy-800 shrink-0" />
+              <div className="min-w-0">
+                <p className="text-xs font-bold text-slate-900">{alerts.lowAttendanceStudents.length} Low Attendance (&lt;75%)</p>
+                <p className="text-[11px] text-slate-500 truncate">Check Attendance Summary</p>
+              </div>
+            </button>
+          )}
+        </div>
+      )}
 
       {/* KPI Strip */}
       <div className={`grid grid-cols-1 sm:grid-cols-2 ${canViewRevenue ? 'lg:grid-cols-4' : 'lg:grid-cols-2'} gap-4`}>
@@ -405,6 +591,40 @@ export const DashboardTab: React.FC<{
           </div>
         )}
       </div>
+      {/* Top Performers */}
+      {topPerformers.length > 0 && (
+        <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+          <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between">
+            <div className="flex items-center gap-2">
+              <Award size={16} className="text-gold-600" />
+              <h3 className="text-base font-bold text-slate-900">Top Performers</h3>
+            </div>
+            <button
+              type="button"
+              onClick={() => onNavigate('assessments')}
+              className="text-xs font-semibold text-navy-900 hover:underline"
+            >
+              View Rankings
+            </button>
+          </div>
+          <div className="divide-y divide-slate-100">
+            {topPerformers.map((entry, idx) => (
+              <div key={entry.student!.id} className="px-6 py-3 flex items-center justify-between gap-4 text-sm tabular-nums">
+                <div className="flex items-center gap-3 min-w-0">
+                  <span className="font-mono text-xs font-bold text-navy-900 w-6">#{idx + 1}</span>
+                  <div className="min-w-0">
+                    <p className="font-semibold text-slate-900 truncate">{entry.student!.name}</p>
+                    <p className="text-xs text-slate-500 truncate">{entry.student!.category} · {entry.tests} test{entry.tests === 1 ? '' : 's'}</p>
+                  </div>
+                </div>
+                <span className="font-mono text-xs font-bold text-emerald-700 shrink-0">
+                  {entry.pct.toFixed(1)}%
+                </span>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
     </div>
   );
 };

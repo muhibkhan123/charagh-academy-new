@@ -4,6 +4,7 @@ import {
   AcademySettings,
   AssessmentTest,
   FeePayment,
+  PayrollRecord,
   Student,
   TestResult,
 } from '../types';
@@ -560,6 +561,219 @@ export const ExamPaperPrintModal: React.FC<{
             </li>
           ))}
         </ol>
+      </div>
+    </Modal>
+  );
+};
+
+export const SalarySlipModal: React.FC<{
+  record: PayrollRecord;
+  settings: AcademySettings;
+  onClose: () => void;
+}> = ({ record, settings, onClose }) => {
+  const absentDeduction = record.absentDays > 0 ? Math.round((record.baseSalary / 30) * record.absentDays) : 0;
+
+  return (
+    <Modal
+      title="Official Salary Slip"
+      subtitle={`${record.slipNo} · ${record.month}`}
+      onClose={onClose}
+      size="xl"
+      printFriendly
+      footer={
+        <>
+          <button
+            type="button"
+            onClick={onClose}
+            className="px-4 py-2 text-sm font-semibold text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50"
+          >
+            Close
+          </button>
+          <button
+            type="button"
+            onClick={() => window.print()}
+            className="inline-flex items-center gap-2 px-4 py-2 text-sm font-semibold text-white bg-navy-900 rounded-lg hover:bg-navy-800"
+          >
+            <Printer size={15} /> Print Salary Slip
+          </button>
+        </>
+      }
+    >
+      <div className="bg-white p-6 md:p-8 border border-slate-200 rounded-xl print-surface">
+        <div className="flex items-start justify-between gap-4 border-b-2 border-navy-900 pb-5 mb-6">
+          <div className="flex items-center gap-4">
+            <AcademyLogo src={settings.logo} alt={settings.name} className="h-14 w-14 border border-slate-200" />
+            <div>
+              <h2 className="text-xl font-bold text-slate-900">{settings.name}</h2>
+              <p className="text-xs text-slate-500">{settings.address} · {settings.mobile}</p>
+            </div>
+          </div>
+          <div className="text-right text-xs tabular-nums shrink-0">
+            <p className="font-semibold text-navy-900">Salary Slip</p>
+            <p className="font-mono font-bold text-slate-900 mt-1">{record.slipNo}</p>
+            <p className="text-slate-500 mt-0.5">Month: {record.month}</p>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 mb-6 text-xs">
+          <div>
+            <p className="text-slate-500">Employee Name</p>
+            <p className="font-bold text-slate-900 mt-0.5">{record.staffName}</p>
+          </div>
+          <div>
+            <p className="text-slate-500">Designation</p>
+            <p className="font-semibold text-slate-800 mt-0.5">{record.designation}</p>
+          </div>
+          <div>
+            <p className="text-slate-500">Status</p>
+            <p className={`font-semibold mt-0.5 ${record.status === 'Paid' ? 'text-emerald-700' : 'text-amber-700'}`}>
+              {record.status}{record.paidDate ? ` (${record.paidDate})` : ''}
+            </p>
+          </div>
+          <div>
+            <p className="text-slate-500">Method</p>
+            <p className="font-semibold text-slate-800 mt-0.5">{record.method || '—'}</p>
+          </div>
+        </div>
+
+        <table className="w-full text-sm border border-slate-200 mb-6 tabular-nums">
+          <thead>
+            <tr className="bg-slate-50 border-b border-slate-200 text-xs text-slate-600">
+              <th className="py-2.5 px-4 text-left font-semibold">Component</th>
+              <th className="py-2.5 px-4 text-right font-semibold">Earnings</th>
+              <th className="py-2.5 px-4 text-right font-semibold">Deductions</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr className="border-b border-slate-100">
+              <td className="py-2.5 px-4 text-slate-800">Monthly Basic Salary</td>
+              <td className="py-2.5 px-4 text-right font-mono">{formatCurrency(record.baseSalary)}</td>
+              <td className="py-2.5 px-4 text-right font-mono text-slate-400">—</td>
+            </tr>
+            <tr className="border-b border-slate-100">
+              <td className="py-2.5 px-4 text-slate-800">Bonus / Allowances</td>
+              <td className="py-2.5 px-4 text-right font-mono text-emerald-700">{record.bonus > 0 ? formatCurrency(record.bonus) : '—'}</td>
+              <td className="py-2.5 px-4 text-right font-mono text-slate-400">—</td>
+            </tr>
+            <tr className="border-b border-slate-100">
+              <td className="py-2.5 px-4 text-slate-800">Manual Deductions</td>
+              <td className="py-2.5 px-4 text-right font-mono text-slate-400">—</td>
+              <td className="py-2.5 px-4 text-right font-mono text-rose-700">{record.deductions > 0 ? formatCurrency(record.deductions) : '—'}</td>
+            </tr>
+            <tr className="border-b border-slate-100">
+              <td className="py-2.5 px-4 text-slate-800">Unpaid Absences ({record.absentDays} day{record.absentDays === 1 ? '' : 's'})</td>
+              <td className="py-2.5 px-4 text-right font-mono text-slate-400">—</td>
+              <td className="py-2.5 px-4 text-right font-mono text-rose-700">{absentDeduction > 0 ? formatCurrency(absentDeduction) : '—'}</td>
+            </tr>
+            <tr className="bg-slate-50 font-bold">
+              <td className="py-3 px-4 text-slate-900">Net Payable Salary</td>
+              <td colSpan={2} className="py-3 px-4 text-right font-mono text-base text-navy-900">
+                {formatCurrency(record.netSalary)}
+              </td>
+            </tr>
+          </tbody>
+        </table>
+
+        {record.note && (
+          <p className="text-xs text-slate-600 bg-slate-50 border border-slate-200 rounded-lg p-3 mb-6">
+            <strong>Note:</strong> {record.note}
+          </p>
+        )}
+
+        <div className="flex justify-between items-end pt-10 text-xs text-slate-500">
+          <span className="w-40 border-t border-slate-400 pt-1.5 text-center text-slate-700 font-medium">Employee Signature</span>
+          <span className="w-40 border-t border-slate-400 pt-1.5 text-center text-slate-700 font-medium">Principal / Accounts</span>
+        </div>
+      </div>
+    </Modal>
+  );
+};
+
+export const HonorRollModal: React.FC<{
+  testTitle: string;
+  results: TestResult[];
+  students: Student[];
+  ranks: Record<number, number>;
+  settings: AcademySettings;
+  onClose: () => void;
+}> = ({ testTitle, results, students, ranks, settings, onClose }) => {
+  const sorted = [...results].sort((a, b) => getResultTotals(b).obtained - getResultTotals(a).obtained);
+
+  return (
+    <Modal
+      title="Printable Honor Roll"
+      subtitle={testTitle}
+      onClose={onClose}
+      size="2xl"
+      printFriendly
+      footer={
+        <>
+          <button
+            type="button"
+            onClick={onClose}
+            className="px-4 py-2 text-sm font-semibold text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50"
+          >
+            Close
+          </button>
+          <button
+            type="button"
+            onClick={() => window.print()}
+            className="inline-flex items-center gap-2 px-4 py-2 text-sm font-semibold text-white bg-navy-900 rounded-lg hover:bg-navy-800"
+          >
+            <Printer size={15} /> Print Honor Roll
+          </button>
+        </>
+      }
+    >
+      <div className="bg-white p-6 md:p-8 border-2 border-navy-900/20 rounded-xl print-surface">
+        <div className="text-center border-b-2 border-navy-900 pb-5 mb-6">
+          <AcademyLogo src={settings.logo} alt={settings.name} className="h-14 w-14 mx-auto border border-slate-200" />
+          <h2 className="text-xl font-bold text-navy-900 mt-3">{settings.name}</h2>
+          <p className="text-xs font-semibold uppercase tracking-widest text-gold-600 mt-1">
+            Official Merit & Honor Roll
+          </p>
+          <p className="text-sm font-semibold text-slate-800 mt-1">{testTitle}</p>
+          <p className="text-xs text-slate-500 mt-0.5">Published: {todayISO()}</p>
+        </div>
+
+        <table className="w-full text-sm border border-slate-200 tabular-nums">
+          <thead>
+            <tr className="bg-slate-50 border-b border-slate-200 text-xs text-slate-600">
+              <th className="py-2.5 px-3 text-center font-semibold">Rank</th>
+              <th className="py-2.5 px-3 text-left font-semibold">Student</th>
+              <th className="py-2.5 px-3 text-left font-semibold">Course</th>
+              <th className="py-2.5 px-3 text-right font-semibold">Score</th>
+              <th className="py-2.5 px-3 text-right font-semibold">%</th>
+              <th className="py-2.5 px-3 text-center font-semibold">Grade</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-slate-100">
+            {sorted.map((r) => {
+              const st = students.find((s) => s.id === r.studentId);
+              const { obtained, max, percentage } = getResultTotals(r);
+              const g = calculateGrade(percentage);
+              const rank = ranks[r.id];
+              return (
+                <tr key={r.id} className={rank <= 3 ? 'bg-gold-50/50' : ''}>
+                  <td className="py-2.5 px-3 text-center font-mono font-bold text-navy-900">#{rank}</td>
+                  <td className="py-2.5 px-3 font-semibold text-slate-900">
+                    {st?.name || `Student #${r.studentId}`}
+                    <span className="ml-1.5 font-mono text-[11px] font-normal text-slate-500">#{r.studentId}</span>
+                  </td>
+                  <td className="py-2.5 px-3 text-xs text-slate-600">{st?.category || '—'}</td>
+                  <td className="py-2.5 px-3 text-right font-mono">{obtained}/{max}</td>
+                  <td className="py-2.5 px-3 text-right font-mono">{percentage.toFixed(1)}%</td>
+                  <td className={`py-2.5 px-3 text-center font-bold ${g.colorClass}`}>{g.grade}</td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+
+        <div className="flex justify-between pt-10 text-xs text-slate-600">
+          <span className="w-40 border-t border-slate-400 pt-1.5 text-center">Controller of Exams</span>
+          <span className="w-40 border-t border-slate-400 pt-1.5 text-center">Principal Signature</span>
+        </div>
       </div>
     </Modal>
   );

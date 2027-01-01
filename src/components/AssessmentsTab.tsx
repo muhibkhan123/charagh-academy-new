@@ -32,7 +32,7 @@ import {
   todayISO,
 } from '../utils/helpers';
 import { EmptyState, Modal } from './UI';
-import { ExamPaperPrintModal, ResultCertificateModal } from './PrintViews';
+import { ExamPaperPrintModal, HonorRollModal, ResultCertificateModal } from './PrintViews';
 
 const SPEECH_CATEGORIES = [
   'Pronunciation & Accent',
@@ -118,6 +118,7 @@ export const AssessmentsTab: React.FC<{
   // Results & Printing state
   const [selectedResultTest, setSelectedResultTest] = useState('All');
   const [printPaperTest, setPrintPaperTest] = useState<AssessmentTest | null>(null);
+  const [showHonorRoll, setShowHonorRoll] = useState(false);
   const [certTarget, setCertTarget] = useState<{
     result: TestResult;
     mode: 'transcript' | 'certificate';
@@ -155,6 +156,24 @@ export const AssessmentsTab: React.FC<{
         return rankA - rankB;
       });
   }, [testResults, selectedResultTest, myTests, ranksMap]);
+
+  const resultAnalytics = useMemo(() => {
+    if (filteredResults.length === 0) return null;
+    const pcts = filteredResults.map((r) => getResultTotals(r).percentage);
+    const highest = Math.max(...pcts);
+    const lowest = Math.min(...pcts);
+    const avg = pcts.reduce((s, p) => s + p, 0) / pcts.length;
+    const passed = pcts.filter((p) => p >= 50).length;
+    const passRate = (passed / pcts.length) * 100;
+    const bands = [
+      { label: '90–100%', count: pcts.filter((p) => p >= 90).length, color: 'bg-emerald-600' },
+      { label: '80–89%', count: pcts.filter((p) => p >= 80 && p < 90).length, color: 'bg-emerald-400' },
+      { label: '70–79%', count: pcts.filter((p) => p >= 70 && p < 80).length, color: 'bg-blue-500' },
+      { label: '50–69%', count: pcts.filter((p) => p >= 50 && p < 70).length, color: 'bg-amber-500' },
+      { label: '< 50%', count: pcts.filter((p) => p < 50).length, color: 'bg-rose-500' },
+    ];
+    return { highest, lowest, avg, passRate, bands };
+  }, [filteredResults]);
 
   const filteredMcqs = useMemo(() => {
     const term = mcqSearch.trim().toLowerCase();
@@ -1197,14 +1216,64 @@ export const AssessmentsTab: React.FC<{
                 {myTests.map((t) => <option key={t.id} value={t.id}>{t.title}</option>)}
               </select>
             </div>
-            <button
-              type="button"
-              onClick={exportResultsCsv}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 whitespace-nowrap self-start sm:self-auto"
-            >
-              <Download size={14} /> Export CSV
-            </button>
+            <div className="flex items-center gap-2 self-start sm:self-auto">
+              {filteredResults.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setShowHonorRoll(true)}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-gold-600 bg-gold-50 border border-gold-400/50 rounded-lg hover:bg-amber-100/70 whitespace-nowrap"
+                >
+                  <Printer size={14} /> Print Honor Roll
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={exportResultsCsv}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 whitespace-nowrap"
+              >
+                <Download size={14} /> Export CSV
+              </button>
+            </div>
           </div>
+
+          {resultAnalytics && (
+            <div className="bg-white border border-slate-200 rounded-xl p-5 grid grid-cols-1 lg:grid-cols-12 gap-5 items-center">
+              <div className="lg:col-span-6 grid grid-cols-2 sm:grid-cols-4 gap-4 tabular-nums">
+                <div>
+                  <p className="text-[11px] font-medium text-slate-500">Highest</p>
+                  <p className="text-xl font-bold font-mono text-emerald-700 mt-0.5">{resultAnalytics.highest.toFixed(1)}%</p>
+                </div>
+                <div>
+                  <p className="text-[11px] font-medium text-slate-500">Class Avg</p>
+                  <p className="text-xl font-bold font-mono text-navy-900 mt-0.5">{resultAnalytics.avg.toFixed(1)}%</p>
+                </div>
+                <div>
+                  <p className="text-[11px] font-medium text-slate-500">Lowest</p>
+                  <p className="text-xl font-bold font-mono text-slate-700 mt-0.5">{resultAnalytics.lowest.toFixed(1)}%</p>
+                </div>
+                <div>
+                  <p className="text-[11px] font-medium text-slate-500">Pass Rate</p>
+                  <p className="text-xl font-bold font-mono text-slate-900 mt-0.5">{resultAnalytics.passRate.toFixed(0)}%</p>
+                </div>
+              </div>
+              <div className="lg:col-span-6 space-y-1.5">
+                <p className="text-[11px] font-semibold text-slate-500">Score Distribution</p>
+                <div className="flex items-end gap-2 h-14">
+                  {resultAnalytics.bands.map((b) => {
+                    const heightPct = filteredResults.length > 0 ? Math.max(8, (b.count / filteredResults.length) * 100) : 8;
+                    return (
+                      <div key={b.label} className="flex-1 flex flex-col items-center gap-1" title={`${b.label}: ${b.count} student(s)`}>
+                        <div className="w-full h-10 bg-slate-100 rounded-md flex items-end overflow-hidden">
+                          <div className={`w-full ${b.color} rounded-t-sm`} style={{ height: b.count > 0 ? `${heightPct}%` : '0%' }} />
+                        </div>
+                        <span className="text-[10px] font-mono text-slate-500">{b.label}</span>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+          )}
 
           <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
             {filteredResults.length === 0 ? (
@@ -1499,6 +1568,21 @@ export const AssessmentsTab: React.FC<{
           rank={ranksMap[certTarget.result.id]}
           settings={settings}
           onClose={() => setCertTarget(null)}
+        />
+      )}
+
+      {showHonorRoll && (
+        <HonorRollModal
+          testTitle={
+            selectedResultTest === 'All'
+              ? 'All Academy Assessments'
+              : myTests.find((t) => t.id === Number(selectedResultTest))?.title || 'Assessment Results'
+          }
+          results={filteredResults}
+          students={students}
+          ranks={ranksMap}
+          settings={settings}
+          onClose={() => setShowHonorRoll(false)}
         />
       )}
     </div>
