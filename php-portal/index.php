@@ -7,6 +7,7 @@ require_once __DIR__ . '/views_ops.php';
 require_once __DIR__ . '/views_adv.php';
 require_once __DIR__ . '/views_ent.php';
 require_once __DIR__ . '/views_cms.php';
+require_once __DIR__ . '/views_pro.php';
 
 handle_ajax_get();
 handle_export_get();
@@ -58,14 +59,19 @@ if ($user) {
         $navItems[] = ['dashboard', 'Dashboard'];
         if (has_perm($user, 'inquiriesRead')) $navItems[] = ['inquiries', 'Admissions'];
         if (has_perm($user, 'studentsRead')) $navItems[] = ['students', 'Students'];
+        if (has_perm($user, 'studentsRead')) $navItems[] = ['batches', 'Batches'];
         if (has_perm($user, 'attendanceRead')) $navItems[] = ['attendance', 'Attendance'];
         if (has_perm($user, 'timetableRead')) $navItems[] = ['timetable', 'Timetable'];
         if (has_perm($user, 'feesRead')) $navItems[] = ['fees', 'Fee Management'];
+        if (has_perm($user, 'feesRead')) $navItems[] = ['scholarships', 'Scholarships'];
+        if (has_perm($user, 'feesRead')) $navItems[] = ['reminders', 'Fee Reminders'];
         if (has_perm($user, 'viewRevenue')) $navItems[] = ['finances', 'Finances'];
         if (has_perm($user, 'hrRead')) $navItems[] = ['hr_payroll', 'HR & Payroll'];
         if (has_perm($user, 'assignmentsRead')) $navItems[] = ['assignments', 'Assignments'];
         if (has_perm($user, 'assessmentsRead')) $navItems[] = ['assessments', 'Assessments'];
+        if (has_perm($user, 'assessmentsRead')) $navItems[] = ['exams', 'Exam Date Sheet'];
         if (has_perm($user, 'studentsRead')) $navItems[] = ['certificates', 'Certificates'];
+        if (has_perm($user, 'studentsRead')) $navItems[] = ['alumni', 'Alumni'];
         $navItems[] = ['tickets', 'Helpdesk'];
         $navItems[] = ['library', 'Library'];
         $navItems[] = ['assets', 'Assets / Labs'];
@@ -410,6 +416,26 @@ if ($user) {
               break;
           case 'certificates':
               if (has_perm($user, 'studentsRead')) render_certificates($user);
+              else echo '<div class="card muted">Permission required.</div>';
+              break;
+          case 'batches':
+              if (has_perm($user, 'studentsRead')) render_batches($user);
+              else echo '<div class="card muted">Permission required.</div>';
+              break;
+          case 'scholarships':
+              if (has_perm($user, 'feesRead')) render_scholarships($user);
+              else echo '<div class="card muted">Permission required.</div>';
+              break;
+          case 'reminders':
+              if (has_perm($user, 'feesRead')) render_reminders($user);
+              else echo '<div class="card muted">Permission required.</div>';
+              break;
+          case 'exams':
+              if (has_perm($user, 'assessmentsRead')) render_exams($user);
+              else echo '<div class="card muted">Permission required.</div>';
+              break;
+          case 'alumni':
+              if (has_perm($user, 'studentsRead')) render_alumni($user);
               else echo '<div class="card muted">Permission required.</div>';
               break;
           case 'tickets': render_tickets($user); break;

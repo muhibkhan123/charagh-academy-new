@@ -628,6 +628,92 @@ if ($doc === 'receipt') {
       <?php endforeach; ?>
     </div>
     <?php $bodyHtml = ob_get_clean();
+} elseif ($doc === 'datesheet') {
+    if ($isStudent) {
+        http_response_code(403);
+        exit('Access denied.');
+    }
+    require_perm('assessmentsRead');
+    $course = trim((string) ($_GET['course'] ?? ''));
+    $sql = "SELECT * FROM exam_schedules WHERE status != 'Cancelled'";
+    $params = [];
+    if ($course !== '') { $sql .= ' AND course = ?'; $params[] = $course; }
+    $sql .= ' ORDER BY exam_date ASC, start_time ASC';
+    $st = $pdo->prepare($sql);
+    $st->execute($params);
+    $rows = $st->fetchAll();
+    $title = 'Exam Date Sheet — ' . ($course !== '' ? $course : 'All Courses');
+    ob_start(); ?>
+    <div class="doc-box">
+      <div class="doc-header">
+        <img src="<?= e($settings['logo']) ?>" alt="" class="logo">
+        <div><h1><?= e($settings['name']) ?></h1><p><?= e($settings['address']) ?> · <?= e($settings['mobile']) ?></p></div>
+        <div class="badge">EXAM DATE SHEET</div>
+      </div>
+      <p style="font-size:13px;color:#475569;margin-top:0"><strong>Scope:</strong> <?= e($course !== '' ? $course : 'All Courses') ?> &nbsp;·&nbsp; <strong>Issued:</strong> <?= e(today_iso()) ?></p>
+      <table class="tbl">
+        <thead><tr><th>Date</th><th>Time</th><th>Examination</th><th>Course / Batch</th><th>Room</th><th>Invigilator</th><th class="num">Marks</th></tr></thead>
+        <tbody>
+          <?php if (!$rows): ?>
+            <tr><td colspan="7">No scheduled exams found.</td></tr>
+          <?php else: foreach ($rows as $r): ?>
+            <tr>
+              <td class="mono"><?= e($r['exam_date']) ?></td>
+              <td class="mono"><?= e($r['start_time']) ?>–<?= e($r['end_time']) ?></td>
+              <td><strong><?= e($r['title']) ?></strong></td>
+              <td><?= e($r['course']) ?> (<?= e($r['batch']) ?>)</td>
+              <td><?= e($r['room']) ?></td>
+              <td><?= e($r['invigilator'] ?: 'TBA') ?></td>
+              <td class="num"><?= e($r['total_marks']) ?> (<?= e($r['pass_marks']) ?> pass)</td>
+            </tr>
+          <?php endforeach; endif; ?>
+        </tbody>
+      </table>
+      <p style="font-size:11.5px;color:#475569;margin-top:16px">Candidates must carry their official Student ID Card and Admit Card and report 15 minutes before the scheduled start time.</p>
+      <div class="sig-row"><div>Academic Coordinator</div><div>Controller of Examinations</div></div>
+    </div>
+    <?php $bodyHtml = ob_get_clean();
+} elseif ($doc === 'alumni') {
+    if ($isStudent) {
+        http_response_code(403);
+        exit('Access denied.');
+    }
+    require_perm('studentsRead');
+    $rows = $pdo->query('SELECT * FROM alumni ORDER BY graduation_year DESC, name ASC')->fetchAll();
+    $placed = count(array_filter($rows, fn($r) => in_array($r['employment_status'], ['Employed', 'Self-Employed'], true)));
+    $rate = count($rows) > 0 ? round(($placed / count($rows)) * 100) : 0;
+    $title = 'Alumni & Placement Directory';
+    ob_start(); ?>
+    <div class="doc-box">
+      <div class="doc-header">
+        <img src="<?= e($settings['logo']) ?>" alt="" class="logo">
+        <div><h1><?= e($settings['name']) ?></h1><p><?= e($settings['address']) ?> · <?= e($settings['mobile']) ?></p></div>
+        <div class="badge">ALUMNI REPORT</div>
+      </div>
+      <div class="meta-grid">
+        <div><span>Total Alumni:</span> <strong><?= e(count($rows)) ?></strong></div>
+        <div><span>Placement Rate:</span> <strong><?= e($rate) ?>% (<?= e($placed) ?> placed)</strong></div>
+      </div>
+      <table class="tbl">
+        <thead><tr><th>Graduate</th><th>Course</th><th>Year</th><th>Status</th><th>Employer / Role</th><th class="num">Package</th></tr></thead>
+        <tbody>
+          <?php if (!$rows): ?>
+            <tr><td colspan="6">No alumni records recorded yet.</td></tr>
+          <?php else: foreach ($rows as $r): ?>
+            <tr>
+              <td><strong><?= e($r['name']) ?></strong></td>
+              <td><?= e($r['course']) ?></td>
+              <td class="mono"><?= e($r['graduation_year']) ?></td>
+              <td><?= e($r['employment_status']) ?></td>
+              <td><?= e(trim($r['employer'] . ($r['role_title'] ? ' — ' . $r['role_title'] : '')) ?: '—') ?></td>
+              <td class="num"><?= (float) $r['package_monthly'] > 0 ? e(fmt_rs($r['package_monthly'])) : '—' ?></td>
+            </tr>
+          <?php endforeach; endif; ?>
+        </tbody>
+      </table>
+      <div class="sig-row"><div>Placement Officer</div><div>Principal</div></div>
+    </div>
+    <?php $bodyHtml = ob_get_clean();
 } else {
     http_response_code(400);
     exit('Unknown printable document.');

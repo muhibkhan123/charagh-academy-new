@@ -417,6 +417,83 @@ function ensure_schema(): void
             start_date VARCHAR(20) DEFAULT '',
             end_date VARCHAR(20) DEFAULT ''
         )",
+        "CREATE TABLE IF NOT EXISTS scholarships (
+            id {$autoInc},
+            name VARCHAR(150) NOT NULL,
+            scheme_type VARCHAR(20) NOT NULL DEFAULT 'percent',
+            scheme_value DECIMAL(12,2) NOT NULL DEFAULT 10,
+            course VARCHAR(150) DEFAULT '',
+            criteria TEXT DEFAULT '',
+            active INT NOT NULL DEFAULT 1,
+            created_date VARCHAR(20) NOT NULL
+        )",
+        "CREATE TABLE IF NOT EXISTS scholarship_awards (
+            id {$autoInc},
+            student_id INT NOT NULL,
+            scholarship_id INT NOT NULL,
+            discount_amount DECIMAL(12,2) NOT NULL DEFAULT 0,
+            awarded_date VARCHAR(20) NOT NULL,
+            awarded_by VARCHAR(120) NOT NULL,
+            note TEXT DEFAULT ''
+        )",
+        "CREATE TABLE IF NOT EXISTS batches (
+            id {$autoInc},
+            name VARCHAR(140) NOT NULL,
+            course VARCHAR(150) NOT NULL,
+            shift VARCHAR(30) NOT NULL DEFAULT 'Morning',
+            instructor VARCHAR(120) DEFAULT '',
+            room VARCHAR(60) DEFAULT '',
+            start_date VARCHAR(20) DEFAULT '',
+            end_date VARCHAR(20) DEFAULT '',
+            capacity INT NOT NULL DEFAULT 25,
+            fee_override DECIMAL(12,2) NOT NULL DEFAULT 0,
+            status VARCHAR(25) NOT NULL DEFAULT 'Active',
+            notes TEXT DEFAULT ''
+        )",
+        "CREATE TABLE IF NOT EXISTS fee_reminders (
+            id {$autoInc},
+            student_id INT NOT NULL,
+            channel VARCHAR(30) NOT NULL DEFAULT 'WhatsApp',
+            template_name VARCHAR(80) DEFAULT 'Standard',
+            message TEXT NOT NULL,
+            amount_due DECIMAL(12,2) NOT NULL DEFAULT 0,
+            status VARCHAR(25) NOT NULL DEFAULT 'Logged',
+            promised_date VARCHAR(20) DEFAULT '',
+            sent_by VARCHAR(120) NOT NULL,
+            sent_at VARCHAR(30) NOT NULL,
+            note TEXT DEFAULT ''
+        )",
+        "CREATE TABLE IF NOT EXISTS alumni (
+            id {$autoInc},
+            student_id INT DEFAULT NULL,
+            name VARCHAR(120) NOT NULL,
+            course VARCHAR(150) NOT NULL,
+            graduation_year VARCHAR(10) NOT NULL,
+            employer VARCHAR(160) DEFAULT '',
+            role_title VARCHAR(140) DEFAULT '',
+            employment_status VARCHAR(30) NOT NULL DEFAULT 'Employed',
+            package_monthly DECIMAL(12,2) NOT NULL DEFAULT 0,
+            city VARCHAR(80) DEFAULT '',
+            phone VARCHAR(40) DEFAULT '',
+            email VARCHAR(160) DEFAULT '',
+            placed_date VARCHAR(20) DEFAULT '',
+            notes TEXT DEFAULT ''
+        )",
+        "CREATE TABLE IF NOT EXISTS exam_schedules (
+            id {$autoInc},
+            title VARCHAR(180) NOT NULL,
+            course VARCHAR(150) NOT NULL,
+            batch VARCHAR(40) NOT NULL DEFAULT 'All',
+            exam_date VARCHAR(20) NOT NULL,
+            start_time VARCHAR(10) NOT NULL DEFAULT '09:00',
+            end_time VARCHAR(10) NOT NULL DEFAULT '11:00',
+            room VARCHAR(60) NOT NULL DEFAULT 'Hall A',
+            invigilator VARCHAR(120) DEFAULT '',
+            total_marks INT NOT NULL DEFAULT 100,
+            pass_marks INT NOT NULL DEFAULT 50,
+            status VARCHAR(25) NOT NULL DEFAULT 'Scheduled',
+            instructions TEXT DEFAULT ''
+        )",
     ];
 
     foreach ($queries as $sql) {
@@ -617,5 +694,31 @@ function seed_sample_data(): void
         $ks = $pdo->prepare('INSERT INTO kiosk_slides (title, body, slide_type, accent_color, duration_sec, active, sort_order, start_date, end_date) VALUES (?,?,?,?,?,?,?,?,?)');
         $ks->execute(['Admissions Open — New Term', 'Morning, Afternoon & Evening batches available for English Language, Computer Science & Graphic Design.', 'Announcement', 'gold', 10, 1, 1, '', '']);
         $ks->execute(['Verify Your Certificate Online', 'Visit our public Verification Portal anytime using your official TCA-CERT serial number.', 'Highlight', 'navy', 8, 1, 2, '', '']);
+    }
+
+    if ((int) $pdo->query('SELECT COUNT(*) FROM scholarships')->fetchColumn() === 0) {
+        $sc = $pdo->prepare('INSERT INTO scholarships (name, scheme_type, scheme_value, course, criteria, active, created_date) VALUES (?,?,?,?,?,?,?)');
+        $sc->execute(['Merit Topper Grant', 'percent', 25, '', '90%+ marks in previous board or admission assessment.', 1, $today]);
+        $sc->execute(['Sibling Discount', 'percent', 15, '', 'Enrolled brother or sister studying in the same term.', 1, $today]);
+        $sc->execute(['Need-Based Relief', 'fixed', 3000, '', 'Approved by Principal after family fee review.', 1, $today]);
+    }
+
+    if ((int) $pdo->query('SELECT COUNT(*) FROM batches')->fetchColumn() === 0) {
+        $bt = $pdo->prepare('INSERT INTO batches (name, course, shift, instructor, room, start_date, end_date, capacity, fee_override, status, notes) VALUES (?,?,?,?,?,?,?,?,?,?,?)');
+        $bt->execute(['CS Morning Batch A', 'Computer Science', 'Morning', 'Sir Kamran', 'Lab 1', $today, date('Y-m-d', strtotime('+90 days')), 25, 0, 'Active', 'Primary morning lab cohort.']);
+        $bt->execute(['English Spoken Morning', 'English Language', 'Morning', 'Ms. Sana', 'Room A', $today, date('Y-m-d', strtotime('+90 days')), 20, 0, 'Active', 'Interactive speaking cohort.']);
+        $bt->execute(['Graphic Design Afternoon', 'Graphic Design', 'Afternoon', 'Sir Bilal', 'Design Studio', $today, date('Y-m-d', strtotime('+120 days')), 18, 0, 'Active', 'Studio practical cohort.']);
+    }
+
+    if ((int) $pdo->query('SELECT COUNT(*) FROM exam_schedules')->fetchColumn() === 0) {
+        $ex = $pdo->prepare('INSERT INTO exam_schedules (title, course, batch, exam_date, start_time, end_time, room, invigilator, total_marks, pass_marks, status, instructions) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)');
+        $ex->execute(['Mid-Term Practical Exam', 'Computer Science', 'Morning', date('Y-m-d', strtotime('+14 days')), '09:00', '11:00', 'Lab 1', 'Sir Kamran', 100, 50, 'Scheduled', 'Bring student ID & admit card 15 minutes early.']);
+        $ex->execute(['Spoken Fluency Assessment', 'English Language', 'Morning', date('Y-m-d', strtotime('+18 days')), '11:00', '12:30', 'Room A', 'Ms. Sana', 50, 25, 'Scheduled', '5-minute individual presentation followed by Q&A.']);
+    }
+
+    if ((int) $pdo->query('SELECT COUNT(*) FROM alumni')->fetchColumn() === 0) {
+        $al = $pdo->prepare('INSERT INTO alumni (student_id, name, course, graduation_year, employer, role_title, employment_status, package_monthly, city, phone, email, placed_date, notes) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)');
+        $al->execute([null, 'Hassan Ali', 'English Language', date('Y', strtotime('-1 year')), 'Apex Call Solutions', 'Team Lead', 'Employed', 65000, 'Islamabad', '0310-1234567', '', $today, 'Completed spoken fluency & interview prep.']);
+        $al->execute([null, 'Fatima Zahra', 'Graphic Design', date('Y', strtotime('-1 year')), 'Freelance Studio', 'Brand Designer', 'Self-Employed', 80000, 'Bannu', '0315-7654321', '', $today, 'Top-rated freelance identity designer.']);
     }
 }

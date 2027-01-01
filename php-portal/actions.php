@@ -83,6 +83,30 @@ function handle_ajax_get(): void
                 'url' => 'index.php?tab=tickets&view=' . (int) $r['id'],
             ];
         }
+        try {
+            $bt = $pdo->prepare('SELECT id, name, course, shift, status FROM batches WHERE name LIKE ? OR course LIKE ? OR instructor LIKE ? ORDER BY id DESC LIMIT 4');
+            $bt->execute([$like, $like, $like]);
+            foreach ($bt->fetchAll() as $r) {
+                $items[] = [
+                    'group' => 'Batch',
+                    'label' => $r['name'],
+                    'sub' => $r['course'] . ' · ' . $r['shift'] . ' · ' . $r['status'],
+                    'url' => 'index.php?tab=batches',
+                ];
+            }
+            $al = $pdo->prepare('SELECT id, name, course, employer, employment_status FROM alumni WHERE name LIKE ? OR employer LIKE ? OR course LIKE ? ORDER BY id DESC LIMIT 4');
+            $al->execute([$like, $like, $like]);
+            foreach ($al->fetchAll() as $r) {
+                $items[] = [
+                    'group' => 'Alumni',
+                    'label' => $r['name'],
+                    'sub' => $r['course'] . ($r['employer'] ? ' · ' . $r['employer'] : '') . ' (' . $r['employment_status'] . ')',
+                    'url' => 'index.php?tab=alumni',
+                ];
+            }
+        } catch (Throwable) {
+            // Ignore if tables not initialized
+        }
     }
     echo json_encode(['items' => $items]);
     exit;
@@ -108,7 +132,9 @@ function handle_export_get(): void
             'notices', 'leave_requests', 'certificate_issues', 'calendar_events',
             'tickets', 'ticket_messages', 'library_books', 'library_issues',
             'assets', 'student_remarks', 'cms_pages', 'cms_testimonials',
-            'cms_faqs', 'cms_gallery', 'cms_messages', 'kiosk_slides', 'audit_logs',
+            'cms_faqs', 'cms_gallery', 'cms_messages', 'kiosk_slides',
+            'scholarships', 'scholarship_awards', 'batches', 'fee_reminders',
+            'alumni', 'exam_schedules', 'audit_logs',
         ];
         $payload = ['backupDate' => date('c')];
         foreach ($tables as $t) {
@@ -195,6 +221,33 @@ function handle_export_get(): void
             foreach (db()->query('SELECT * FROM tickets ORDER BY id DESC') as $t) {
                 fputcsv($out, array_map('csv_cell', [
                     $t['ticket_no'], $t['student_id'], $t['subject'], $t['category'], $t['priority'], $t['status'], $t['created_date'],
+                ]));
+            }
+        } elseif ($type === 'defaulters') {
+            require_perm('feesRead');
+            fputcsv($out, ['Student ID', 'Name', 'Guardian', 'Phone', 'Course', 'Batch', 'Net Fee', 'Paid', 'Arrears', 'Enrolled', 'Status']);
+            foreach (db()->query("SELECT * FROM students WHERE status != 'Dropped' ORDER BY id DESC") as $s) {
+                $arr = student_arrears($s);
+                if ($arr <= 0) continue;
+                fputcsv($out, array_map('csv_cell', [
+                    $s['id'], $s['name'], $s['fname'], $s['phone'], $s['category'], $s['batch'],
+                    student_net_fee($s), $s['paid'], $arr, $s['enroll_date'], $s['status'],
+                ]));
+            }
+        } elseif ($type === 'batches') {
+            fputcsv($out, ['ID', 'Batch Name', 'Course', 'Shift', 'Instructor', 'Room', 'Start Date', 'End Date', 'Capacity', 'Status']);
+            foreach (db()->query('SELECT * FROM batches ORDER BY id DESC') as $b) {
+                fputcsv($out, array_map('csv_cell', [
+                    $b['id'], $b['name'], $b['course'], $b['shift'], $b['instructor'], $b['room'],
+                    $b['start_date'], $b['end_date'], $b['capacity'], $b['status'],
+                ]));
+            }
+        } elseif ($type === 'alumni') {
+            fputcsv($out, ['ID', 'Name', 'Course', 'Year', 'Status', 'Employer', 'Role', 'Monthly Package', 'City', 'Phone', 'Email']);
+            foreach (db()->query('SELECT * FROM alumni ORDER BY graduation_year DESC, id DESC') as $a) {
+                fputcsv($out, array_map('csv_cell', [
+                    $a['id'], $a['name'], $a['course'], $a['graduation_year'], $a['employment_status'],
+                    $a['employer'], $a['role_title'], $a['package_monthly'], $a['city'], $a['phone'], $a['email'],
                 ]));
             }
         }
@@ -1233,6 +1286,12 @@ function handle_post_action(): void
             'cms_gallery' => ['id', 'title', 'caption', 'image_path', 'category', 'published', 'sort_order', 'created_date'],
             'cms_messages' => ['id', 'name', 'phone', 'email', 'subject', 'message', 'status', 'created_at'],
             'kiosk_slides' => ['id', 'title', 'body', 'slide_type', 'accent_color', 'duration_sec', 'active', 'sort_order', 'start_date', 'end_date'],
+            'scholarships' => ['id', 'name', 'scheme_type', 'scheme_value', 'course', 'criteria', 'active', 'created_date'],
+            'scholarship_awards' => ['id', 'student_id', 'scholarship_id', 'discount_amount', 'awarded_date', 'awarded_by', 'note'],
+            'batches' => ['id', 'name', 'course', 'shift', 'instructor', 'room', 'start_date', 'end_date', 'capacity', 'fee_override', 'status', 'notes'],
+            'fee_reminders' => ['id', 'student_id', 'channel', 'template_name', 'message', 'amount_due', 'status', 'promised_date', 'sent_by', 'sent_at', 'note'],
+            'alumni' => ['id', 'student_id', 'name', 'course', 'graduation_year', 'employer', 'role_title', 'employment_status', 'package_monthly', 'city', 'phone', 'email', 'placed_date', 'notes'],
+            'exam_schedules' => ['id', 'title', 'course', 'batch', 'exam_date', 'start_time', 'end_time', 'room', 'invigilator', 'total_marks', 'pass_marks', 'status', 'instructions'],
             'audit_logs' => ['id', 'action', 'actor', 'log_time', 'log_type'],
         ];
         $restoredTables = 0;
@@ -2059,6 +2118,365 @@ function handle_post_action(): void
         $pdo->prepare('DELETE FROM kiosk_slides WHERE id = ?')->execute([(int) ($_POST['id'] ?? 0)]);
         flash('Kiosk slide deleted.', 'info');
         redirect('index.php?tab=kiosk_mgr');
+    }
+
+    // --- SCHOLARSHIPS & FEE WAIVERS ---
+    if ($action === 'save_scholarship' && $user['role'] !== 'student') {
+        require_perm('feesWrite');
+        $id = (int) ($_POST['id'] ?? 0);
+        $name = trim((string) ($_POST['name'] ?? ''));
+        $type = in_array($_POST['scheme_type'] ?? 'percent', ['percent', 'fixed'], true) ? (string) $_POST['scheme_type'] : 'percent';
+        $val = max(0.0, (float) ($_POST['scheme_value'] ?? 0));
+        if ($type === 'percent' && $val > 100) {
+            $val = 100.0;
+        }
+        $course = trim((string) ($_POST['course'] ?? ''));
+        $criteria = trim((string) ($_POST['criteria'] ?? ''));
+        $active = !empty($_POST['active']) ? 1 : 0;
+        if ($name === '' || $val <= 0) {
+            flash('Scholarship name and positive value are required.', 'warning');
+            redirect('index.php?tab=scholarships');
+        }
+        if ($id > 0) {
+            $pdo->prepare('UPDATE scholarships SET name=?, scheme_type=?, scheme_value=?, course=?, criteria=?, active=? WHERE id=?')
+                ->execute([$name, $type, $val, $course, $criteria, $active, $id]);
+            log_activity("Updated scholarship scheme: {$name}", 'info');
+            flash('Scholarship scheme updated.', 'success');
+        } else {
+            $pdo->prepare('INSERT INTO scholarships (name, scheme_type, scheme_value, course, criteria, active, created_date) VALUES (?,?,?,?,?,?,?)')
+                ->execute([$name, $type, $val, $course, $criteria, $active, today_iso()]);
+            log_activity("Created scholarship scheme: {$name}", 'success');
+            flash('Scholarship scheme created.', 'success');
+        }
+        redirect('index.php?tab=scholarships');
+    }
+
+    if ($action === 'toggle_scholarship' && $user['role'] !== 'student') {
+        require_perm('feesWrite');
+        $pdo->prepare('UPDATE scholarships SET active = CASE WHEN active = 1 THEN 0 ELSE 1 END WHERE id = ?')->execute([(int) ($_POST['id'] ?? 0)]);
+        flash('Scholarship status toggled.', 'info');
+        redirect('index.php?tab=scholarships');
+    }
+
+    if ($action === 'delete_scholarship' && $user['role'] !== 'student') {
+        require_perm('feesWrite');
+        $id = (int) ($_POST['id'] ?? 0);
+        $cntStmt = $pdo->prepare('SELECT COUNT(*) FROM scholarship_awards WHERE scholarship_id = ?');
+        $cntStmt->execute([$id]);
+        if ((int) $cntStmt->fetchColumn() > 0) {
+            flash('Cannot delete scheme with awarded records. Revoke awards or disable it instead.', 'warning');
+            redirect('index.php?tab=scholarships');
+        }
+        $pdo->prepare('DELETE FROM scholarships WHERE id = ?')->execute([$id]);
+        flash('Scholarship scheme deleted.', 'info');
+        redirect('index.php?tab=scholarships');
+    }
+
+    if ($action === 'award_scholarship' && $user['role'] !== 'student') {
+        require_perm('feesWrite');
+        $studentId = (int) ($_POST['student_id'] ?? 0);
+        $schemeId = (int) ($_POST['scholarship_id'] ?? 0);
+        $note = trim((string) ($_POST['note'] ?? ''));
+
+        $stStmt = $pdo->prepare('SELECT * FROM students WHERE id = ?');
+        $stStmt->execute([$studentId]);
+        $student = $stStmt->fetch();
+        $scStmt = $pdo->prepare('SELECT * FROM scholarships WHERE id = ? AND active = 1');
+        $scStmt->execute([$schemeId]);
+        $scheme = $scStmt->fetch();
+        if (!$student || !$scheme) {
+            flash('Select a valid student and active scholarship scheme.', 'warning');
+            redirect('index.php?tab=scholarships&sub=awards');
+        }
+        $dup = $pdo->prepare('SELECT COUNT(*) FROM scholarship_awards WHERE student_id = ? AND scholarship_id = ?');
+        $dup->execute([$studentId, $schemeId]);
+        if ((int) $dup->fetchColumn() > 0) {
+            flash('This student has already received that scholarship scheme.', 'warning');
+            redirect('index.php?tab=scholarships&sub=awards');
+        }
+        $totalFee = (float) $student['total_fee'];
+        $existingDisc = (float) $student['discount'];
+        $paid = (float) $student['paid'];
+        $maxExtra = max(0.0, $totalFee - $existingDisc - $paid);
+        $rawAmt = $scheme['scheme_type'] === 'percent'
+            ? round(($totalFee * (float) $scheme['scheme_value']) / 100)
+            : (float) $scheme['scheme_value'];
+        $grantAmt = min($rawAmt, $maxExtra);
+        if ($grantAmt <= 0) {
+            flash('Student has no remaining fee balance eligible for an additional waiver.', 'warning');
+            redirect('index.php?tab=scholarships&sub=awards');
+        }
+        $pdo->beginTransaction();
+        try {
+            $pdo->prepare('INSERT INTO scholarship_awards (student_id, scholarship_id, discount_amount, awarded_date, awarded_by, note) VALUES (?,?,?,?,?,?)')
+                ->execute([$studentId, $schemeId, $grantAmt, today_iso(), $user['name'], $note]);
+            $pdo->prepare('UPDATE students SET discount = discount + ? WHERE id = ?')
+                ->execute([$grantAmt, $studentId]);
+            $pdo->commit();
+            log_activity("Awarded {$scheme['name']} (" . fmt_rs($grantAmt) . ") to {$student['name']}", 'success');
+            flash("Awarded {$scheme['name']} (" . fmt_rs($grantAmt) . ") to {$student['name']}. Fee balance updated!", 'success');
+        } catch (Throwable) {
+            $pdo->rollBack();
+            flash('Failed to apply scholarship award.', 'error');
+        }
+        redirect('index.php?tab=scholarships&sub=awards');
+    }
+
+    if ($action === 'revoke_scholarship' && $user['role'] !== 'student') {
+        require_perm('feesWrite');
+        $awardId = (int) ($_POST['id'] ?? 0);
+        $awStmt = $pdo->prepare('SELECT * FROM scholarship_awards WHERE id = ?');
+        $awStmt->execute([$awardId]);
+        $aw = $awStmt->fetch();
+        if ($aw) {
+            $pdo->beginTransaction();
+            try {
+                $stStmt = $pdo->prepare('SELECT discount FROM students WHERE id = ?');
+                $stStmt->execute([(int) $aw['student_id']]);
+                $currDisc = (float) ($stStmt->fetchColumn() ?: 0);
+                $newDisc = max(0.0, $currDisc - (float) $aw['discount_amount']);
+                $pdo->prepare('UPDATE students SET discount = ? WHERE id = ?')->execute([$newDisc, (int) $aw['student_id']]);
+                $pdo->prepare('DELETE FROM scholarship_awards WHERE id = ?')->execute([$awardId]);
+                $pdo->commit();
+                log_activity("Revoked scholarship award #{$awardId} (" . fmt_rs($aw['discount_amount']) . ')', 'warning');
+                flash('Scholarship revoked and student discount adjusted.', 'info');
+            } catch (Throwable) {
+                $pdo->rollBack();
+                flash('Failed to revoke scholarship.', 'error');
+            }
+        }
+        redirect('index.php?tab=scholarships&sub=awards');
+    }
+
+    // --- BATCHES & COHORTS ---
+    if ($action === 'save_batch' && $user['role'] !== 'student') {
+        require_perm('studentsWrite');
+        $id = (int) ($_POST['id'] ?? 0);
+        $name = trim((string) ($_POST['name'] ?? ''));
+        $course = trim((string) ($_POST['course'] ?? ''));
+        $shift = in_array($_POST['shift'] ?? 'Morning', ['Morning', 'Afternoon', 'Evening', 'Weekend'], true) ? (string) $_POST['shift'] : 'Morning';
+        $instructor = trim((string) ($_POST['instructor'] ?? ''));
+        $room = trim((string) ($_POST['room'] ?? ''));
+        $startDate = preg_match('/^\d{4}-\d{2}-\d{2}$/', (string) ($_POST['start_date'] ?? '')) ? (string) $_POST['start_date'] : '';
+        $endDate = preg_match('/^\d{4}-\d{2}-\d{2}$/', (string) ($_POST['end_date'] ?? '')) ? (string) $_POST['end_date'] : '';
+        $capacity = max(1, min(500, (int) ($_POST['capacity'] ?? 25)));
+        $feeOverride = max(0.0, (float) ($_POST['fee_override'] ?? 0));
+        $status = in_array($_POST['status'] ?? 'Active', ['Planned', 'Active', 'Completed'], true) ? (string) $_POST['status'] : 'Active';
+        $notes = trim((string) ($_POST['notes'] ?? ''));
+        if ($name === '' || $course === '') {
+            flash('Batch name and course are required.', 'warning');
+            redirect('index.php?tab=batches');
+        }
+        if ($id > 0) {
+            $pdo->prepare('UPDATE batches SET name=?, course=?, shift=?, instructor=?, room=?, start_date=?, end_date=?, capacity=?, fee_override=?, status=?, notes=? WHERE id=?')
+                ->execute([$name, $course, $shift, $instructor, $room, $startDate, $endDate, $capacity, $feeOverride, $status, $notes, $id]);
+            log_activity("Updated batch: {$name}", 'info');
+            flash('Batch updated.', 'success');
+        } else {
+            $pdo->prepare('INSERT INTO batches (name, course, shift, instructor, room, start_date, end_date, capacity, fee_override, status, notes) VALUES (?,?,?,?,?,?,?,?,?,?,?)')
+                ->execute([$name, $course, $shift, $instructor, $room, $startDate, $endDate, $capacity, $feeOverride, $status, $notes]);
+            log_activity("Created batch: {$name}", 'success');
+            flash('Batch created.', 'success');
+        }
+        redirect('index.php?tab=batches');
+    }
+
+    if ($action === 'clone_batch' && $user['role'] !== 'student') {
+        require_perm('studentsWrite');
+        $srcId = (int) ($_POST['id'] ?? 0);
+        $st = $pdo->prepare('SELECT * FROM batches WHERE id = ?');
+        $st->execute([$srcId]);
+        $b = $st->fetch();
+        if ($b) {
+            $newName = $b['name'] . ' (Next Intake)';
+            $newStart = date('Y-m-d', strtotime('+1 day'));
+            $newEnd = date('Y-m-d', strtotime('+91 days'));
+            $pdo->prepare('INSERT INTO batches (name, course, shift, instructor, room, start_date, end_date, capacity, fee_override, status, notes) VALUES (?,?,?,?,?,?,?,?,?,?,?)')
+                ->execute([$newName, $b['course'], $b['shift'], $b['instructor'], $b['room'], $newStart, $newEnd, (int) $b['capacity'], (float) $b['fee_override'], 'Planned', $b['notes']]);
+            log_activity("Cloned batch {$b['name']} -> {$newName}", 'success');
+            flash("Created next-intake batch: {$newName}", 'success');
+        }
+        redirect('index.php?tab=batches');
+    }
+
+    if ($action === 'delete_batch' && $user['role'] !== 'student') {
+        require_perm('studentsWrite');
+        $pdo->prepare('DELETE FROM batches WHERE id = ?')->execute([(int) ($_POST['id'] ?? 0)]);
+        flash('Batch deleted.', 'info');
+        redirect('index.php?tab=batches');
+    }
+
+    // --- FEE DEFAULTERS & REMINDER QUEUE ---
+    if ($action === 'save_reminder_template' && $user['role'] !== 'student') {
+        require_perm('feesWrite');
+        $tpl = trim((string) ($_POST['fee_reminder_template'] ?? ''));
+        if ($tpl !== '') {
+            $driver = $pdo->getAttribute(PDO::ATTR_DRIVER_NAME);
+            $sql = $driver === 'mysql'
+                ? 'REPLACE INTO settings (setting_key, setting_value) VALUES (?, ?)'
+                : 'INSERT OR REPLACE INTO settings (setting_key, setting_value) VALUES (?, ?)';
+            $pdo->prepare($sql)->execute(['fee_reminder_template', $tpl]);
+            flash('Reminder message template saved.', 'success');
+        }
+        redirect('index.php?tab=reminders&sub=templates');
+    }
+
+    if ($action === 'log_fee_reminder' && $user['role'] !== 'student') {
+        require_perm('feesWrite');
+        $studentId = (int) ($_POST['student_id'] ?? 0);
+        $channel = in_array($_POST['channel'] ?? 'WhatsApp', ['WhatsApp', 'SMS', 'Phone', 'Email', 'In-Person'], true) ? (string) $_POST['channel'] : 'WhatsApp';
+        $tplName = trim((string) ($_POST['template_name'] ?? 'Standard'));
+        $message = trim((string) ($_POST['message'] ?? ''));
+        $amtDue = max(0.0, (float) ($_POST['amount_due'] ?? 0));
+        $status = in_array($_POST['status'] ?? 'Logged', ['Logged', 'Promised', 'Resolved'], true) ? (string) $_POST['status'] : 'Logged';
+        $promisedDate = preg_match('/^\d{4}-\d{2}-\d{2}$/', (string) ($_POST['promised_date'] ?? '')) ? (string) $_POST['promised_date'] : '';
+        $note = trim((string) ($_POST['note'] ?? ''));
+        if ($studentId <= 0 || $message === '') {
+            flash('Student and reminder message are required.', 'warning');
+            redirect('index.php?tab=reminders');
+        }
+        $pdo->prepare('INSERT INTO fee_reminders (student_id, channel, template_name, message, amount_due, status, promised_date, sent_by, sent_at, note) VALUES (?,?,?,?,?,?,?,?,?,?)')
+            ->execute([$studentId, $channel, $tplName, $message, $amtDue, $status, $promisedDate, $user['name'], date('Y-m-d H:i:s'), $note]);
+        log_activity("Logged {$channel} fee reminder for student #{$studentId} (" . fmt_rs($amtDue) . ')', 'info');
+        flash('Fee reminder logged in follow-up history.', 'success');
+        redirect('index.php?tab=reminders');
+    }
+
+    if ($action === 'update_reminder_status' && $user['role'] !== 'student') {
+        require_perm('feesWrite');
+        $id = (int) ($_POST['id'] ?? 0);
+        $status = in_array($_POST['status'] ?? 'Logged', ['Logged', 'Promised', 'Resolved'], true) ? (string) $_POST['status'] : 'Logged';
+        $promisedDate = preg_match('/^\d{4}-\d{2}-\d{2}$/', (string) ($_POST['promised_date'] ?? '')) ? (string) $_POST['promised_date'] : '';
+        $pdo->prepare('UPDATE fee_reminders SET status=?, promised_date=? WHERE id=?')->execute([$status, $promisedDate, $id]);
+        flash('Reminder status updated.', 'success');
+        redirect('index.php?tab=reminders&sub=history');
+    }
+
+    // --- ALUMNI & PLACEMENT TRACKER ---
+    if ($action === 'save_alumni' && $user['role'] !== 'student') {
+        require_perm('studentsWrite');
+        $id = (int) ($_POST['id'] ?? 0);
+        $sid = (int) ($_POST['student_id'] ?? 0) ?: null;
+        $name = trim((string) ($_POST['name'] ?? ''));
+        $course = trim((string) ($_POST['course'] ?? ''));
+        $year = preg_replace('/[^0-9]/', '', (string) ($_POST['graduation_year'] ?? date('Y')));
+        if (strlen($year) !== 4) $year = date('Y');
+        $employer = trim((string) ($_POST['employer'] ?? ''));
+        $roleTitle = trim((string) ($_POST['role_title'] ?? ''));
+        $empStatus = in_array($_POST['employment_status'] ?? 'Employed', ['Employed', 'Self-Employed', 'Higher Studies', 'Seeking'], true) ? (string) $_POST['employment_status'] : 'Employed';
+        $pkg = max(0.0, (float) ($_POST['package_monthly'] ?? 0));
+        $city = trim((string) ($_POST['city'] ?? ''));
+        $phone = trim((string) ($_POST['phone'] ?? ''));
+        $email = trim((string) ($_POST['email'] ?? ''));
+        $placedDate = preg_match('/^\d{4}-\d{2}-\d{2}$/', (string) ($_POST['placed_date'] ?? '')) ? (string) $_POST['placed_date'] : '';
+        $notes = trim((string) ($_POST['notes'] ?? ''));
+        if ($name === '' || $course === '') {
+            flash('Graduate name and course are required.', 'warning');
+            redirect('index.php?tab=alumni');
+        }
+        if ($id > 0) {
+            $pdo->prepare('UPDATE alumni SET student_id=?, name=?, course=?, graduation_year=?, employer=?, role_title=?, employment_status=?, package_monthly=?, city=?, phone=?, email=?, placed_date=?, notes=? WHERE id=?')
+                ->execute([$sid, $name, $course, $year, $employer, $roleTitle, $empStatus, $pkg, $city, $phone, $email, $placedDate, $notes, $id]);
+            flash('Alumni record updated.', 'success');
+        } else {
+            $pdo->prepare('INSERT INTO alumni (student_id, name, course, graduation_year, employer, role_title, employment_status, package_monthly, city, phone, email, placed_date, notes) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)')
+                ->execute([$sid, $name, $course, $year, $employer, $roleTitle, $empStatus, $pkg, $city, $phone, $email, $placedDate, $notes]);
+            log_activity("Added alumni profile: {$name} ({$year})", 'success');
+            flash('Alumni record added.', 'success');
+        }
+        redirect('index.php?tab=alumni');
+    }
+
+    if ($action === 'import_completed_alumni' && $user['role'] !== 'student') {
+        require_perm('studentsWrite');
+        $completed = $pdo->query("SELECT * FROM students WHERE status = 'Completed'")->fetchAll();
+        $added = 0;
+        $chk = $pdo->prepare('SELECT COUNT(*) FROM alumni WHERE student_id = ?');
+        $ins = $pdo->prepare('INSERT INTO alumni (student_id, name, course, graduation_year, employer, role_title, employment_status, package_monthly, city, phone, email, placed_date, notes) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)');
+        foreach ($completed as $s) {
+            $chk->execute([(int) $s['id']]);
+            if ((int) $chk->fetchColumn() > 0) continue;
+            $ins->execute([(int) $s['id'], $s['name'], $s['category'], date('Y'), '', '', 'Seeking', 0, '', $s['phone'], '', '', 'Imported from completed students.']);
+            $added++;
+        }
+        log_activity("Imported {$added} completed student(s) into Alumni Tracker.", 'success');
+        flash("Imported {$added} completed student(s) into the Alumni directory.", $added > 0 ? 'success' : 'info');
+        redirect('index.php?tab=alumni');
+    }
+
+    if ($action === 'delete_alumni' && $user['role'] !== 'student') {
+        require_perm('studentsWrite');
+        $pdo->prepare('DELETE FROM alumni WHERE id = ?')->execute([(int) ($_POST['id'] ?? 0)]);
+        flash('Alumni record removed.', 'info');
+        redirect('index.php?tab=alumni');
+    }
+
+    // --- EXAM SCHEDULES & DATE SHEETS ---
+    if ($action === 'save_exam_schedule' && $user['role'] !== 'student') {
+        require_perm('assessmentsWrite');
+        $id = (int) ($_POST['id'] ?? 0);
+        $title = trim((string) ($_POST['title'] ?? ''));
+        $course = trim((string) ($_POST['course'] ?? ''));
+        $batch = in_array($_POST['batch'] ?? 'All', ['All', 'Morning', 'Afternoon', 'Evening', 'Weekend'], true) ? (string) $_POST['batch'] : 'All';
+        $date = preg_match('/^\d{4}-\d{2}-\d{2}$/', (string) ($_POST['exam_date'] ?? '')) ? (string) $_POST['exam_date'] : '';
+        $start = trim((string) ($_POST['start_time'] ?? '09:00'));
+        $end = trim((string) ($_POST['end_time'] ?? '11:00'));
+        $room = trim((string) ($_POST['room'] ?? 'Hall A'));
+        $invig = trim((string) ($_POST['invigilator'] ?? ''));
+        $totalM = max(1, (int) ($_POST['total_marks'] ?? 100));
+        $passM = max(0, min($totalM, (int) ($_POST['pass_marks'] ?? 50)));
+        $status = in_array($_POST['status'] ?? 'Scheduled', ['Scheduled', 'Completed', 'Cancelled'], true) ? (string) $_POST['status'] : 'Scheduled';
+        $instr = trim((string) ($_POST['instructions'] ?? ''));
+
+        if ($title === '' || $course === '' || $date === '' || $end <= $start) {
+            flash('Enter title, course, valid exam date, and ensure end time is after start time.', 'warning');
+            redirect('index.php?tab=exams');
+        }
+        // Check room & invigilator conflicts on the same exam date
+        if ($status !== 'Cancelled') {
+            $exStmt = $pdo->prepare("SELECT * FROM exam_schedules WHERE exam_date = ? AND status != 'Cancelled'");
+            $exStmt->execute([$date]);
+            foreach ($exStmt->fetchAll() as $row) {
+                if ((int) $row['id'] === $id) continue;
+                if (time_overlap($start, $end, (string) $row['start_time'], (string) $row['end_time'])) {
+                    if ($room !== '' && strcasecmp((string) $row['room'], $room) === 0) {
+                        flash("Room conflict: {$room} is already booked on {$date} ({$row['start_time']}-{$row['end_time']}) for {$row['title']}.", 'error');
+                        redirect('index.php?tab=exams');
+                    }
+                    if ($invig !== '' && strcasecmp((string) $row['invigilator'], $invig) === 0) {
+                        flash("Invigilator conflict: {$invig} is already assigned on {$date} ({$row['start_time']}-{$row['end_time']}).", 'error');
+                        redirect('index.php?tab=exams');
+                    }
+                }
+            }
+        }
+        if ($id > 0) {
+            $pdo->prepare('UPDATE exam_schedules SET title=?, course=?, batch=?, exam_date=?, start_time=?, end_time=?, room=?, invigilator=?, total_marks=?, pass_marks=?, status=?, instructions=? WHERE id=?')
+                ->execute([$title, $course, $batch, $date, $start, $end, $room, $invig, $totalM, $passM, $status, $instr, $id]);
+            flash('Exam schedule updated.', 'success');
+        } else {
+            $pdo->prepare('INSERT INTO exam_schedules (title, course, batch, exam_date, start_time, end_time, room, invigilator, total_marks, pass_marks, status, instructions) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)')
+                ->execute([$title, $course, $batch, $date, $start, $end, $room, $invig, $totalM, $passM, $status, $instr]);
+            log_activity("Scheduled exam: {$title} ({$course} on {$date})", 'success');
+            flash('Exam scheduled on date sheet.', 'success');
+        }
+        redirect('index.php?tab=exams');
+    }
+
+    if ($action === 'set_exam_status' && $user['role'] !== 'student') {
+        require_perm('assessmentsWrite');
+        $id = (int) ($_POST['id'] ?? 0);
+        $status = in_array($_POST['status'] ?? 'Scheduled', ['Scheduled', 'Completed', 'Cancelled'], true) ? (string) $_POST['status'] : 'Scheduled';
+        $pdo->prepare('UPDATE exam_schedules SET status = ? WHERE id = ?')->execute([$status, $id]);
+        flash('Exam status updated to ' . $status . '.', 'info');
+        redirect('index.php?tab=exams');
+    }
+
+    if ($action === 'delete_exam_schedule' && $user['role'] !== 'student') {
+        require_perm('assessmentsWrite');
+        $pdo->prepare('DELETE FROM exam_schedules WHERE id = ?')->execute([(int) ($_POST['id'] ?? 0)]);
+        flash('Exam schedule deleted.', 'info');
+        redirect('index.php?tab=exams');
     }
 
     flash('Action completed.', 'info');

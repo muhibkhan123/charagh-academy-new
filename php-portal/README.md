@@ -34,6 +34,11 @@ A complete, standalone **PHP 8+ (PDO)** edition of **The Charagh Academy Portal*
   - **Public Website CMS & Live Academy Website (`website.php`)** shown by default on `/` (`index.php`), with hero/theme controls, custom SEO pages (`website.php?page=slug`), live courses & events, photo gallery (`uploads/gallery/`), testimonials, FAQ accordions, and CSRF + rate-limited contact inbox with 1-click conversion to Admissions inquiries
   - **Separated Login Security:** teal header **CMS Login** button (`index.php?login=cms`) accepts only **student & teacher** accounts, while the subtle **footer lock icon** (`index.php?login=admin`, `noindex, nofollow`) accepts only **super_admin** accounts — both with CSRF and brute-force lockout protection
   - **Campus Kiosk Manager & Display Terminal (`kiosk.php`)** with scheduled TV digital signage slides, scrolling ticker, live timetable panel, dark/light themes, and optional PIN-protected **Student Self Check-In (`kiosk.php?mode=checkin`)** with automatic Late detection
+  - **Scholarships & Fee Waiver Manager (`scholarships`)** with percentage/fixed schemes, duplicate-award guard, and atomic discount apply/revoke
+  - **Batches & Seat Capacity Manager (`batches`)** with live enrollment utilization bars, shift/room tracking, CSV export, and 1-click next-intake rollover
+  - **Fee Defaulters & Reminder Queue (`reminders`)** with overdue severity sorting, editable WhatsApp/SMS template, 1-click WhatsApp links, promise-to-pay tracking, and CSV export
+  - **Exam Schedules & Date Sheet (`exams`)** with automatic room & invigilator conflict detection and printable date sheet (`print.php?doc=datesheet`)
+  - **Alumni & Placement Tracker (`alumni`)** with 1-click import of completed students, placement rate/package KPIs, printable directory (`print.php?doc=alumni`), and CSV export
   - Apache `.htaccess` hardening and PWA `manifest.json`
 
 ## Quick Run (Local PHP CLI — SQLite)

@@ -402,6 +402,7 @@ function get_pending_badges(array $user): array
         $s = $pdo->prepare("SELECT COUNT(*) FROM installments WHERE status = 'Pending' AND due_date < ?");
         $s->execute([$today]);
         $badges['fees'] = (int) $s->fetchColumn();
+        $badges['reminders'] = (int) $badges['fees'];
     }
     if (has_perm($user, 'assignmentsRead')) {
         $badges['assignments'] = (int) $pdo->query("SELECT COUNT(*) FROM submissions WHERE status = 'Submitted'")->fetchColumn();

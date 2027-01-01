@@ -450,3 +450,87 @@ CREATE TABLE IF NOT EXISTS kiosk_slides (
   start_date VARCHAR(20) DEFAULT '',
   end_date VARCHAR(20) DEFAULT ''
 ) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS scholarships (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  name VARCHAR(150) NOT NULL,
+  scheme_type VARCHAR(20) NOT NULL DEFAULT 'percent',
+  scheme_value DECIMAL(12,2) NOT NULL DEFAULT 10,
+  course VARCHAR(150) DEFAULT '',
+  criteria TEXT,
+  active TINYINT(1) NOT NULL DEFAULT 1,
+  created_date VARCHAR(20) NOT NULL
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS scholarship_awards (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  student_id INT NOT NULL,
+  scholarship_id INT NOT NULL,
+  discount_amount DECIMAL(12,2) NOT NULL DEFAULT 0,
+  awarded_date VARCHAR(20) NOT NULL,
+  awarded_by VARCHAR(120) NOT NULL,
+  note TEXT
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS batches (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  name VARCHAR(140) NOT NULL,
+  course VARCHAR(150) NOT NULL,
+  shift VARCHAR(30) NOT NULL DEFAULT 'Morning',
+  instructor VARCHAR(120) DEFAULT '',
+  room VARCHAR(60) DEFAULT '',
+  start_date VARCHAR(20) DEFAULT '',
+  end_date VARCHAR(20) DEFAULT '',
+  capacity INT NOT NULL DEFAULT 25,
+  fee_override DECIMAL(12,2) NOT NULL DEFAULT 0,
+  status VARCHAR(25) NOT NULL DEFAULT 'Active',
+  notes TEXT
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS fee_reminders (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  student_id INT NOT NULL,
+  channel VARCHAR(30) NOT NULL DEFAULT 'WhatsApp',
+  template_name VARCHAR(80) DEFAULT 'Standard',
+  message TEXT NOT NULL,
+  amount_due DECIMAL(12,2) NOT NULL DEFAULT 0,
+  status VARCHAR(25) NOT NULL DEFAULT 'Logged',
+  promised_date VARCHAR(20) DEFAULT '',
+  sent_by VARCHAR(120) NOT NULL,
+  sent_at VARCHAR(30) NOT NULL,
+  note TEXT
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS alumni (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  student_id INT DEFAULT NULL,
+  name VARCHAR(120) NOT NULL,
+  course VARCHAR(150) NOT NULL,
+  graduation_year VARCHAR(10) NOT NULL,
+  employer VARCHAR(160) DEFAULT '',
+  role_title VARCHAR(140) DEFAULT '',
+  employment_status VARCHAR(30) NOT NULL DEFAULT 'Employed',
+  package_monthly DECIMAL(12,2) NOT NULL DEFAULT 0,
+  city VARCHAR(80) DEFAULT '',
+  phone VARCHAR(40) DEFAULT '',
+  email VARCHAR(160) DEFAULT '',
+  placed_date VARCHAR(20) DEFAULT '',
+  notes TEXT
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS exam_schedules (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  title VARCHAR(180) NOT NULL,
+  course VARCHAR(150) NOT NULL,
+  batch VARCHAR(40) NOT NULL DEFAULT 'All',
+  exam_date VARCHAR(20) NOT NULL,
+  start_time VARCHAR(10) NOT NULL DEFAULT '09:00',
+  end_time VARCHAR(10) NOT NULL DEFAULT '11:00',
+  room VARCHAR(60) NOT NULL DEFAULT 'Hall A',
+  invigilator VARCHAR(120) DEFAULT '',
+  total_marks INT NOT NULL DEFAULT 100,
+  pass_marks INT NOT NULL DEFAULT 50,
+  status VARCHAR(25) NOT NULL DEFAULT 'Scheduled',
+  instructions TEXT
+) ENGINE=InnoDB;
+
