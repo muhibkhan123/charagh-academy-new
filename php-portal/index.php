@@ -10,12 +10,29 @@ require_once __DIR__ . '/views_cms.php';
 
 handle_ajax_get();
 handle_export_get();
-handle_post_action();
+if (($_POST['action'] ?? '') !== 'public_contact') {
+    handle_post_action();
+}
 
 $settings = get_settings();
 $user = current_user();
 $flashes = pop_flashes();
 $needsSetup = !has_admin_account();
+$loginMode = (string) ($_GET['login'] ?? '');
+if (!in_array($loginMode, ['student', 'staff'], true)) {
+    $loginMode = '';
+}
+
+// Show public website by default when not logged in and no login screen requested
+if (!$needsSetup && !$user && $loginMode === '') {
+    require __DIR__ . '/website.php';
+    exit;
+}
+
+if (!$needsSetup && !$user && $loginMode === 'staff') {
+    header('X-Robots-Tag: noindex, nofollow');
+}
+
 $badges = ($user && $user['role'] !== 'student') ? get_pending_badges($user) : [];
 
 $defaultTab = ($user && $user['role'] === 'student') ? 'student_portal' : 'dashboard';
@@ -63,6 +80,9 @@ if ($user) {
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="theme-color" content="#082740">
+  <?php if (!$user && $loginMode === 'staff'): ?>
+    <meta name="robots" content="noindex, nofollow">
+  <?php endif; ?>
   <link rel="manifest" href="manifest.json">
   <link rel="icon" href="<?= e($settings['logo']) ?>">
   <title><?= e($settings['name']) ?> — PHP Portal</title>
@@ -248,12 +268,13 @@ if ($user) {
     </div>
   </div>
 <?php elseif (!$user): ?>
+  <?php $isStaffLogin = ($loginMode === 'staff'); ?>
   <div class="auth-wrap">
     <div class="auth-card">
       <div class="auth-brand">
         <img src="<?= e($settings['logo']) ?>" alt="Academy Logo">
         <h1><?= e($settings['name']) ?></h1>
-        <p class="muted sm"><?= e($settings['tagline']) ?></p>
+        <p class="muted sm"><?= $isStaffLogin ? 'Staff &amp; Administration Access' : 'Student CMS Portal Login' ?></p>
       </div>
       <?php foreach ($flashes as $f): ?>
         <div class="flash flash-<?= e($f['type']) ?>"><?= e($f['text']) ?></div>
@@ -261,23 +282,27 @@ if ($user) {
       <form method="post" class="stack">
         <?= csrf_field() ?>
         <input type="hidden" name="action" value="login">
+        <input type="hidden" name="login_scope" value="<?= $isStaffLogin ? 'staff' : 'student' ?>">
         <label style="display:flex;flex-direction:column;gap:4px;font-size:12px;font-weight:700">
-          Username
-          <input type="text" name="username" required autofocus placeholder="admin or std_1">
+          <?= $isStaffLogin ? 'Staff Username' : 'Student Username / ID' ?>
+          <input type="text" name="username" required autofocus autocomplete="username" placeholder="<?= $isStaffLogin ? 'Enter staff username' : 'e.g. std_1' ?>">
         </label>
         <label style="display:flex;flex-direction:column;gap:4px;font-size:12px;font-weight:700">
           Password
-          <input type="password" name="password" required>
+          <input type="password" name="password" required autocomplete="current-password">
         </label>
-        <button type="submit" class="btn btn-primary" style="justify-content:center;padding:11px">Sign In</button>
+        <button type="submit" class="btn btn-primary" style="justify-content:center;padding:11px"><?= $isStaffLogin ? 'Secure Staff Sign In' : 'Sign In to Student CMS' ?></button>
       </form>
       <p class="muted xs center" style="margin-top:14px">
-        <a href="website.php" class="link-sm">Live Website</a> &nbsp;·&nbsp;
-        <a href="apply.php" class="link-sm">Apply Online</a> &nbsp;·&nbsp;
-        <a href="verify.php" class="link-sm">Verify Certificate</a> &nbsp;·&nbsp;
-        <a href="kiosk.php" class="link-sm">Campus Kiosk</a>
+        <a href="website.php" class="link-sm">← Back to Website</a>
+        <?php if ($isStaffLogin): ?>
+          &nbsp;·&nbsp; <a href="kiosk.php" class="link-sm">Campus Kiosk</a>
+        <?php else: ?>
+          &nbsp;·&nbsp; <a href="apply.php" class="link-sm">Apply Online</a>
+          &nbsp;·&nbsp; <a href="verify.php" class="link-sm">Verify Certificate</a>
+        <?php endif; ?>
       </p>
-      <p class="muted xs center" style="margin-top:6px">PHP 8+ Complete Edition · SQLite / MySQL PDO</p>
+      <p class="muted xs center" style="margin-top:6px"><?= $isStaffLogin ? 'Protected Admin Gateway · Brute-Force Lockout Enabled' : 'Student Self-Service Portal · Encrypted Sign In' ?></p>
     </div>
   </div>
 <?php else: ?>

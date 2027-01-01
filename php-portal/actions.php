@@ -241,28 +241,34 @@ function handle_post_action(): void
         redirect('index.php?tab=dashboard');
     }
 
-    // --- AUTH (with brute-force rate limiting) ---
+    // --- AUTH (separated Student & Staff routes with brute-force rate limiting) ---
     if ($action === 'login') {
+        $loginScope = ($_POST['login_scope'] ?? '') === 'staff' ? 'staff' : 'student';
+        $loginRedirect = 'index.php?login=' . $loginScope;
         $username = strtolower(trim((string) ($_POST['username'] ?? '')));
         $password = (string) ($_POST['password'] ?? '');
         if ($username !== '' && is_login_locked($username)) {
             flash('Too many failed sign-in attempts. Please wait 10 minutes and try again.', 'error');
-            redirect('index.php');
+            redirect($loginRedirect);
         }
         $stmt = $pdo->prepare('SELECT * FROM users WHERE LOWER(username) = ? AND active = 1 LIMIT 1');
         $stmt->execute([$username]);
         $user = $stmt->fetch();
-        if (!$user || !password_verify($password, (string) $user['password_hash'])) {
+        $roleAllowed = $user && (
+            ($loginScope === 'student' && $user['role'] === 'student') ||
+            ($loginScope === 'staff' && $user['role'] !== 'student')
+        );
+        if (!$user || !$roleAllowed || !password_verify($password, (string) $user['password_hash'])) {
             if ($username !== '') {
                 record_failed_login($username);
             }
-            flash('Invalid username or password.', 'error');
-            redirect('index.php');
+            flash($loginScope === 'student' ? 'Invalid student username or password.' : 'Invalid staff username or password.', 'error');
+            redirect($loginRedirect);
         }
         clear_failed_logins($username);
         session_regenerate_id(true);
         $_SESSION['user_id'] = (int) $user['id'];
-        log_activity('Signed into portal.', 'success', $user['username']);
+        log_activity('Signed into portal (' . $loginScope . ').', 'success', $user['username']);
         flash('Welcome back, ' . $user['name'] . '.', 'success');
         redirect('index.php?tab=' . ($user['role'] === 'student' ? 'student_portal' : 'dashboard'));
     }

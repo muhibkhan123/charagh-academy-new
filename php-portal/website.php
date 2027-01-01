@@ -144,6 +144,9 @@ $metaDesc = $activePage && $activePage['meta_description'] !== '' ? $activePage[
     footer{background:var(--p-dark);color:#cbd5e1;padding:42px 0 28px;margin-top:20px}
     footer a{color:#e2e8f0}
     .foot-grid{display:grid;grid-template-columns:1.4fr 1fr 1fr;gap:24px;margin-bottom:24px}
+    .foot-bottom{border-top:1px solid rgba(255,255,255,.12);padding-top:16px;font-size:12px;display:flex;align-items:center;justify-content:space-between;gap:12px}
+    .foot-lock{display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;border-radius:7px;color:rgba(226,232,240,.42);border:1px solid transparent;transition:all .18s ease}
+    .foot-lock:hover{color:#fff;background:rgba(255,255,255,.1);border-color:rgba(255,255,255,.18)}
     .lb{position:fixed;inset:0;background:rgba(0,0,0,.85);display:none;align-items:center;justify-content:center;z-index:99;padding:24px}
     .lb img{max-width:92vw;max-height:84vh;border-radius:10px}
     @media(max-width:860px){.hero-grid,.grid-2,.foot-grid,.form-grid{grid-template-columns:1fr}}
@@ -173,7 +176,7 @@ $metaDesc = $activePage && $activePage['meta_description'] !== '' ? $activePage[
         <a href="website.php#contact">Contact</a>
         <a href="verify.php">Verify Cert</a>
         <a href="apply.php" class="btn btn-accent btn-sm">Apply Online</a>
-        <a href="index.php" class="btn btn-ghost btn-sm">Portal Login</a>
+        <a href="index.php?login=student" class="btn btn-dark btn-sm" title="Student CMS Login">CMS Login</a>
       </nav>
     </div>
   </header>
@@ -349,7 +352,7 @@ $metaDesc = $activePage && $activePage['meta_description'] !== '' ? $activePage[
           <h3 style="margin:0 0 12px;color:var(--p-dark)">Send a Message</h3>
           <?php if ($contactOk !== ''): ?><div class="flash-ok"><?= e($contactOk) ?></div><?php endif; ?>
           <?php if ($contactErr !== ''): ?><div class="flash-err"><?= e($contactErr) ?></div><?php endif; ?>
-          <form method="post" class="form-grid">
+          <form method="post" action="website.php#contact" class="form-grid">
             <?= csrf_field() ?>
             <input type="hidden" name="action" value="public_contact">
             <label>Your Name *<input type="text" name="name" required></label>
@@ -379,12 +382,18 @@ $metaDesc = $activePage && $activePage['meta_description'] !== '' ? $activePage[
         </div>
         <div style="font-size:13px;line-height:2">
           <strong style="color:#fff">Portals</strong><br>
-          <a href="index.php">Student &amp; Staff Sign In</a><br>
+          <a href="index.php?login=student">Student CMS Login</a><br>
           <a href="kiosk.php?mode=checkin">Attendance Kiosk</a>
         </div>
       </div>
-      <div style="border-top:1px solid rgba(255,255,255,.12);padding-top:16px;font-size:12px;text-align:center">
-        © <?= e(date('Y')) ?> <?= e($settings['name']) ?>. All rights reserved.
+      <div class="foot-bottom">
+        <span>© <?= e(date('Y')) ?> <?= e($settings['name']) ?>. All rights reserved.</span>
+        <a href="index.php?login=staff" class="foot-lock" title="Staff Sign In" aria-label="Staff Sign In" rel="nofollow">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect>
+            <path d="M7 11V7a5 5 0 0 1 10 0v4"></path>
+          </svg>
+        </a>
       </div>
     </div>
   </footer>
