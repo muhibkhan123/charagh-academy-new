@@ -32,6 +32,10 @@ if ($doc === 'receipt') {
     }
     if (!$isStudent) {
         require_perm('feesRead');
+        if (!can_access_branch($user, (int) ($p['branch_id'] ?? 0))) {
+            http_response_code(403);
+            exit('Access denied: receipt belongs to another branch.');
+        }
     }
     $title = 'Fee Receipt ' . $p['receipt_no'];
     ob_start(); ?>
@@ -77,6 +81,10 @@ if ($doc === 'receipt') {
     $stmt->execute([$id]);
     $s = $stmt->fetch();
     if (!$s) exit('Student not found.');
+    if (!$isStudent && !can_access_branch($user, (int) ($s['branch_id'] ?? 0))) {
+        http_response_code(403);
+        exit('Access denied: student belongs to another branch.');
+    }
     $net = student_net_fee($s);
     $arr = student_arrears($s);
     $title = 'Fee Demand Slip #' . $s['id'];
@@ -112,6 +120,10 @@ if ($doc === 'receipt') {
     $stmt->execute([$id]);
     $s = $stmt->fetch();
     if (!$s) exit('Student not found.');
+    if (!$isStudent && !can_access_branch($user, (int) ($s['branch_id'] ?? 0))) {
+        http_response_code(403);
+        exit('Access denied: student belongs to another branch.');
+    }
     $photo = safe_photo_path($s['photo'] ?? '');
     $title = 'Student ID Card #' . $s['id'];
     ob_start(); ?>
@@ -148,6 +160,10 @@ if ($doc === 'receipt') {
     $stmt->execute([$id]);
     $s = $stmt->fetch();
     if (!$s) exit('Student not found.');
+    if (!$isStudent && !can_access_branch($user, (int) ($s['branch_id'] ?? 0))) {
+        http_response_code(403);
+        exit('Access denied: student belongs to another branch.');
+    }
     $resStmt = $pdo->prepare('SELECT * FROM test_results WHERE student_id = ? ORDER BY res_date ASC');
     $resStmt->execute([$id]);
     $results = $resStmt->fetchAll();
@@ -273,6 +289,10 @@ if ($doc === 'receipt') {
     $stmt->execute([$id]);
     $r = $stmt->fetch();
     if (!$r) exit('Salary slip not found.');
+    if (!can_access_branch($user, (int) ($r['branch_id'] ?? 0))) {
+        http_response_code(403);
+        exit('Access denied: salary slip belongs to another branch.');
+    }
     $title = 'Salary Slip ' . $r['slip_no'];
     ob_start(); ?>
     <div class="doc-box">
@@ -308,17 +328,21 @@ if ($doc === 'receipt') {
         exit('Access denied.');
     }
     require_perm('reportsRead');
-    $rows = $pdo->query('
+    $bsScope = branch_scope_sql($user, 's');
+    $hStmt = $pdo->prepare("
         SELECT s.id, s.name, s.category,
                SUM(r.score + r.speech_marks) AS got_marks,
                SUM(r.total + r.total_speech_max) AS max_marks
         FROM test_results r
         JOIN students s ON s.id = r.student_id
+        WHERE 1=1{$bsScope['sql']}
         GROUP BY s.id, s.name, s.category
         HAVING SUM(r.total + r.total_speech_max) > 0
         ORDER BY (SUM(r.score + r.speech_marks) / SUM(r.total + r.total_speech_max)) DESC
         LIMIT 20
-    ')->fetchAll();
+    ");
+    $hStmt->execute($bsScope['params']);
+    $rows = $hStmt->fetchAll();
     $title = 'Honor Roll Merit List';
     ob_start(); ?>
     <div class="doc-box">
@@ -386,6 +410,10 @@ if ($doc === 'receipt') {
     $stmt->execute([$id]);
     $s = $stmt->fetch();
     if (!$s) exit('Student not found.');
+    if (!$isStudent && !can_access_branch($user, (int) ($s['branch_id'] ?? 0))) {
+        http_response_code(403);
+        exit('Access denied: student belongs to another branch.');
+    }
     $pStmt = $pdo->prepare('SELECT * FROM fee_payments WHERE student_id = ? ORDER BY pay_date ASC, id ASC');
     $pStmt->execute([$id]);
     $pays = $pStmt->fetchAll();
@@ -439,8 +467,9 @@ if ($doc === 'receipt') {
     require_perm('attendanceRead');
     $course = trim((string) ($_GET['course'] ?? ''));
     $month = preg_match('/^\d{4}-\d{2}$/', (string) ($_GET['month'] ?? '')) ? (string) $_GET['month'] : current_month();
-    $sql = "SELECT id, name, category FROM students WHERE status = 'Active'";
-    $params = [];
+    $bScope = branch_scope_sql($user);
+    $sql = "SELECT id, name, category FROM students WHERE status = 'Active'{$bScope['sql']}";
+    $params = $bScope['params'];
     if ($course !== '') { $sql .= ' AND category = ?'; $params[] = $course; }
     $sql .= ' ORDER BY name ASC';
     $st = $pdo->prepare($sql);
@@ -477,12 +506,13 @@ if ($doc === 'receipt') {
     $prefix = $month !== '' ? $month : $year;
     $label = $month !== '' ? date('F Y', strtotime($month . '-01')) : "Annual {$year}";
 
-    $inStmt = $pdo->prepare("SELECT category, SUM(amount) AS total FROM transactions WHERE tx_type = 'income' AND tx_date LIKE ? GROUP BY category ORDER BY SUM(amount) DESC");
-    $inStmt->execute([$prefix . '%']);
+    $bScope = branch_scope_sql($user);
+    $inStmt = $pdo->prepare("SELECT category, SUM(amount) AS total FROM transactions WHERE tx_type = 'income' AND tx_date LIKE ?{$bScope['sql']} GROUP BY category ORDER BY SUM(amount) DESC");
+    $inStmt->execute(array_merge([$prefix . '%'], $bScope['params']));
     $incRows = $inStmt->fetchAll();
 
-    $exStmt = $pdo->prepare("SELECT category, SUM(amount) AS total FROM transactions WHERE tx_type = 'expense' AND tx_date LIKE ? GROUP BY category ORDER BY SUM(amount) DESC");
-    $exStmt->execute([$prefix . '%']);
+    $exStmt = $pdo->prepare("SELECT category, SUM(amount) AS total FROM transactions WHERE tx_type = 'expense' AND tx_date LIKE ?{$bScope['sql']} GROUP BY category ORDER BY SUM(amount) DESC");
+    $exStmt->execute(array_merge([$prefix . '%'], $bScope['params']));
     $expRows = $exStmt->fetchAll();
 
     $totalIn = array_sum(array_map(static fn($r) => (float) $r['total'], $incRows));
@@ -545,6 +575,10 @@ if ($doc === 'receipt') {
     $stmt->execute([$id]);
     $s = $stmt->fetch();
     if (!$s) exit('Student not found.');
+    if (!$isStudent && !can_access_branch($user, (int) ($s['branch_id'] ?? 0))) {
+        http_response_code(403);
+        exit('Access denied: student belongs to another branch.');
+    }
     $photo = safe_photo_path($s['photo'] ?? '');
     $arr = student_arrears($s);
     $evStmt = $pdo->prepare("SELECT * FROM calendar_events WHERE event_type = 'Exam' AND event_date >= ? AND (course = '' OR course = ?) ORDER BY event_date ASC LIMIT 6");
@@ -596,8 +630,9 @@ if ($doc === 'receipt') {
     }
     require_perm('studentsRead');
     $course = trim((string) ($_GET['course'] ?? ''));
-    $sql = "SELECT * FROM students WHERE status = 'Active'";
-    $params = [];
+    $bScope = branch_scope_sql($user);
+    $sql = "SELECT * FROM students WHERE status = 'Active'{$bScope['sql']}";
+    $params = $bScope['params'];
     if ($course !== '') { $sql .= ' AND category = ?'; $params[] = $course; }
     $sql .= ' ORDER BY category, name ASC LIMIT 40';
     $st = $pdo->prepare($sql);
@@ -635,8 +670,9 @@ if ($doc === 'receipt') {
     }
     require_perm('assessmentsRead');
     $course = trim((string) ($_GET['course'] ?? ''));
-    $sql = "SELECT * FROM exam_schedules WHERE status != 'Cancelled'";
-    $params = [];
+    $bScope = branch_scope_sql($user);
+    $sql = "SELECT * FROM exam_schedules WHERE status != 'Cancelled'{$bScope['sql']}";
+    $params = $bScope['params'];
     if ($course !== '') { $sql .= ' AND course = ?'; $params[] = $course; }
     $sql .= ' ORDER BY exam_date ASC, start_time ASC';
     $st = $pdo->prepare($sql);
@@ -732,6 +768,10 @@ if ($doc === 'receipt') {
         http_response_code(404);
         exit('Gate pass not found.');
     }
+    if (!can_access_branch($user, (int) ($gp['branch_id'] ?? 0))) {
+        http_response_code(403);
+        exit('Access denied: gate pass belongs to another branch.');
+    }
     $title = 'Gate Pass — ' . $gp['pass_no'];
     ob_start(); ?>
     <div class="doc-box" style="max-width:560px">
@@ -767,6 +807,10 @@ if ($doc === 'receipt') {
     if (!$route) {
         http_response_code(404);
         exit('Transport route not found.');
+    }
+    if (!can_access_branch($user, (int) ($route['branch_id'] ?? 0))) {
+        http_response_code(403);
+        exit('Access denied: transport route belongs to another branch.');
     }
     $pStmt = $pdo->prepare(
         "SELECT a.*, s.name AS student_name, s.category, s.phone, s.guardian_phone
@@ -902,6 +946,10 @@ if ($doc === 'receipt') {
     if (!$trf) {
         http_response_code(404);
         exit('Transfer record not found.');
+    }
+    if (!can_access_branch($user, (int) ($trf['from_branch_id'] ?? 0)) && !can_access_branch($user, (int) ($trf['to_branch_id'] ?? 0))) {
+        http_response_code(403);
+        exit('Access denied: transfer belongs to other branches.');
     }
     $title = 'Branch Transfer Certificate — ' . $trf['transfer_no'];
     ob_start(); ?>

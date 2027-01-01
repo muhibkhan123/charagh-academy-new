@@ -4,8 +4,14 @@ declare(strict_types=1);
 function render_certificates(array $user): void
 {
     $pdo = db();
-    $students = $pdo->query('SELECT id, name, category, status FROM students ORDER BY name ASC')->fetchAll();
-    $issued = $pdo->query('SELECT * FROM certificate_issues ORDER BY id DESC')->fetchAll();
+    $bsScope = branch_scope_sql($user, 's');
+    $bScope = branch_scope_sql($user);
+    $stStmt = $pdo->prepare("SELECT id, name, category, status FROM students WHERE 1=1{$bScope['sql']} ORDER BY name ASC");
+    $stStmt->execute($bScope['params']);
+    $students = $stStmt->fetchAll();
+    $isStmt = $pdo->prepare("SELECT ci.* FROM certificate_issues ci JOIN students s ON s.id = ci.student_id WHERE 1=1{$bsScope['sql']} ORDER BY ci.id DESC");
+    $isStmt->execute($bsScope['params']);
+    $issued = $isStmt->fetchAll();
     ?>
     <div class="page-head">
       <div>
@@ -154,16 +160,18 @@ function render_attendance_monthly(array $user): void
     $courseFilter = trim((string) ($_GET['course'] ?? ''));
     $courses = $pdo->query('SELECT name FROM courses ORDER BY name')->fetchAll(PDO::FETCH_COLUMN);
 
-    $sql = "SELECT id, name, category FROM students WHERE status = 'Active'";
-    $params = [];
+    $bScope = branch_scope_sql($user);
+    $bsScope = branch_scope_sql($user, 's');
+    $sql = "SELECT id, name, category FROM students WHERE status = 'Active'{$bScope['sql']}";
+    $params = $bScope['params'];
     if ($courseFilter !== '') { $sql .= ' AND category = ?'; $params[] = $courseFilter; }
     $sql .= ' ORDER BY category, name';
     $st = $pdo->prepare($sql);
     $st->execute($params);
     $students = $st->fetchAll();
 
-    $aStmt = $pdo->prepare('SELECT student_id, status, COUNT(*) AS cnt FROM attendance WHERE att_date LIKE ? GROUP BY student_id, status');
-    $aStmt->execute([$month . '%']);
+    $aStmt = $pdo->prepare("SELECT a.student_id, a.status, COUNT(*) AS cnt FROM attendance a JOIN students s ON s.id = a.student_id WHERE a.att_date LIKE ?{$bsScope['sql']} GROUP BY a.student_id, a.status");
+    $aStmt->execute(array_merge([$month . '%'], $bsScope['params']));
     $stats = [];
     foreach ($aStmt->fetchAll() as $r) {
         $stats[(int) $r['student_id']][$r['status']] = (int) $r['cnt'];
@@ -213,7 +221,10 @@ function render_attendance_monthly(array $user): void
 
 function render_leave_requests(array $user): void
 {
-    $rows = db()->query('SELECT l.*, s.name AS student_name, s.category FROM leave_requests l JOIN students s ON s.id = l.student_id ORDER BY CASE WHEN l.status = \'Pending\' THEN 0 ELSE 1 END, l.id DESC')->fetchAll();
+    $bsScope = branch_scope_sql($user, 's');
+    $lrStmt = db()->prepare("SELECT l.*, s.name AS student_name, s.category FROM leave_requests l JOIN students s ON s.id = l.student_id WHERE 1=1{$bsScope['sql']} ORDER BY CASE WHEN l.status = 'Pending' THEN 0 ELSE 1 END, l.id DESC");
+    $lrStmt->execute($bsScope['params']);
+    $rows = $lrStmt->fetchAll();
     ?>
     <div class="card">
       <h2>Student Leave Requests</h2>
@@ -264,9 +275,13 @@ function render_staff_attendance(array $user): void
 {
     $pdo = db();
     $date = preg_match('/^\d{4}-\d{2}-\d{2}$/', (string) ($_GET['date'] ?? '')) ? (string) $_GET['date'] : today_iso();
-    $staff = $pdo->query('SELECT * FROM staff_profiles WHERE active = 1 ORDER BY name ASC')->fetchAll();
-    $aStmt = $pdo->prepare('SELECT * FROM staff_attendance WHERE att_date = ?');
-    $aStmt->execute([$date]);
+    $bScope = branch_scope_sql($user);
+    $bsfScope = branch_scope_sql($user, 'sf');
+    $stStmt = $pdo->prepare("SELECT * FROM staff_profiles WHERE active = 1{$bScope['sql']} ORDER BY name ASC");
+    $stStmt->execute($bScope['params']);
+    $staff = $stStmt->fetchAll();
+    $aStmt = $pdo->prepare("SELECT sa.* FROM staff_attendance sa JOIN staff_profiles sf ON sf.id = sa.staff_id WHERE sa.att_date = ?{$bsfScope['sql']}");
+    $aStmt->execute(array_merge([$date], $bsfScope['params']));
     $existing = [];
     foreach ($aStmt->fetchAll() as $r) {
         $existing[(int) $r['staff_id']] = $r;

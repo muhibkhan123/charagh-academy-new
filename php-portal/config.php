@@ -390,34 +390,46 @@ function get_pending_badges(array $user): array
     }
     $pdo = db();
     $today = today_iso();
+    $bScope = branch_scope_sql($user);
+    $bsScope = branch_scope_sql($user, 's');
     if (has_perm($user, 'inquiriesRead')) {
-        $s = $pdo->prepare("SELECT COUNT(*) FROM inquiries WHERE status NOT IN ('Converted', 'Lost') AND follow_up_date <= ?");
-        $s->execute([$today]);
+        $s = $pdo->prepare("SELECT COUNT(*) FROM inquiries WHERE status NOT IN ('Converted', 'Lost') AND follow_up_date <= ?{$bScope['sql']}");
+        $s->execute(array_merge([$today], $bScope['params']));
         $badges['inquiries'] = (int) $s->fetchColumn();
     }
     if (has_perm($user, 'attendanceRead')) {
-        $badges['attendance'] = (int) $pdo->query("SELECT COUNT(*) FROM leave_requests WHERE status = 'Pending'")->fetchColumn();
+        $s = $pdo->prepare("SELECT COUNT(*) FROM leave_requests lr JOIN students s ON s.id = lr.student_id WHERE lr.status = 'Pending'{$bsScope['sql']}");
+        $s->execute($bsScope['params']);
+        $badges['attendance'] = (int) $s->fetchColumn();
     }
     if (has_perm($user, 'feesRead')) {
-        $s = $pdo->prepare("SELECT COUNT(*) FROM installments WHERE status = 'Pending' AND due_date < ?");
-        $s->execute([$today]);
+        $s = $pdo->prepare("SELECT COUNT(*) FROM installments i JOIN students s ON s.id = i.student_id WHERE i.status = 'Pending' AND i.due_date < ?{$bsScope['sql']}");
+        $s->execute(array_merge([$today], $bsScope['params']));
         $badges['fees'] = (int) $s->fetchColumn();
         $badges['reminders'] = (int) $badges['fees'];
     }
     if (has_perm($user, 'assignmentsRead')) {
-        $badges['assignments'] = (int) $pdo->query("SELECT COUNT(*) FROM submissions WHERE status = 'Submitted'")->fetchColumn();
+        $s = $pdo->prepare("SELECT COUNT(*) FROM submissions sub JOIN students s ON s.id = sub.student_id WHERE sub.status = 'Submitted'{$bsScope['sql']}");
+        $s->execute($bsScope['params']);
+        $badges['assignments'] = (int) $s->fetchColumn();
     }
     try {
-        $badges['tickets'] = (int) $pdo->query("SELECT COUNT(*) FROM tickets WHERE status IN ('Open', 'In Progress')")->fetchColumn();
-        $ls = $pdo->prepare("SELECT COUNT(*) FROM library_issues WHERE status = 'Issued' AND due_date < ?");
-        $ls->execute([$today]);
+        $ts = $pdo->prepare("SELECT COUNT(*) FROM tickets t JOIN students s ON s.id = t.student_id WHERE t.status IN ('Open', 'In Progress'){$bsScope['sql']}");
+        $ts->execute($bsScope['params']);
+        $badges['tickets'] = (int) $ts->fetchColumn();
+        $ls = $pdo->prepare("SELECT COUNT(*) FROM library_issues li JOIN students s ON s.id = li.student_id WHERE li.status = 'Issued' AND li.due_date < ?{$bsScope['sql']}");
+        $ls->execute(array_merge([$today], $bsScope['params']));
         $badges['library'] = (int) $ls->fetchColumn();
         $badges['cms'] = (int) $pdo->query("SELECT COUNT(*) FROM cms_messages WHERE status = 'New'")->fetchColumn();
         if (has_perm($user, 'attendanceRead')) {
-            $badges['gate_passes'] = (int) $pdo->query("SELECT COUNT(*) FROM gate_passes WHERE status = 'Open'")->fetchColumn();
+            $gs = $pdo->prepare("SELECT COUNT(*) FROM gate_passes WHERE status = 'Open'{$bScope['sql']}");
+            $gs->execute($bScope['params']);
+            $badges['gate_passes'] = (int) $gs->fetchColumn();
         }
         if (has_perm($user, 'feesRead')) {
-            $badges['store'] = (int) $pdo->query('SELECT COUNT(*) FROM store_items WHERE stock_qty <= reorder_level')->fetchColumn();
+            $ss = $pdo->prepare("SELECT COUNT(*) FROM store_items WHERE stock_qty <= reorder_level{$bScope['sql']}");
+            $ss->execute($bScope['params']);
+            $badges['store'] = (int) $ss->fetchColumn();
         }
     } catch (Throwable) {
         // Ignore if tables not initialized yet
@@ -1001,4 +1013,108 @@ function branch_scope_sql(array $user, string $alias = ''): array
     $col = $alias !== '' ? $alias . '.branch_id' : 'branch_id';
     return ['sql' => " AND {$col} = ?", 'params' => [$aid]];
 }
+
+function can_access_branch(array $user, int $recordBranchId): bool
+{
+    if (($user['role'] ?? '') === 'super_admin') {
+        return true;
+    }
+    $aid = active_branch_id($user);
+    if ($aid <= 0) {
+        return false;
+    }
+    return $recordBranchId === $aid;
+}
+
+function ensure_record_branch(array $user, string $table, int $id, string $redirectUrl = 'index.php?tab=dashboard'): void
+{
+    if ($id <= 0 || ($user['role'] ?? '') === 'super_admin') {
+        return;
+    }
+    $allowed = [
+        'students', 'inquiries', 'fee_payments', 'transactions',
+        'staff_profiles', 'payroll_records', 'batches', 'assets',
+        'store_items', 'transport_routes', 'gate_passes', 'exam_schedules',
+    ];
+    if (!in_array($table, $allowed, true)) {
+        flash('Invalid resource scope.', 'error');
+        redirect($redirectUrl);
+    }
+    $stmt = db()->prepare("SELECT branch_id FROM {$table} WHERE id = ? LIMIT 1");
+    $stmt->execute([$id]);
+    $row = $stmt->fetch();
+    if (!$row) {
+        flash('Record not found in your branch.', 'error');
+        redirect($redirectUrl);
+    }
+    $recBranch = (int) ($row['branch_id'] ?? 0);
+    if (!can_access_branch($user, $recBranch)) {
+        flash('Access denied: this record belongs to another branch.', 'error');
+        redirect($redirectUrl);
+    }
+}
+
+function ensure_student_branch(array $user, int $studentId, string $redirectUrl = 'index.php?tab=dashboard'): void
+{
+    ensure_record_branch($user, 'students', $studentId, $redirectUrl);
+}
+
+function branch_manager_for_branch(int $branchId): ?array
+{
+    if ($branchId <= 0) {
+        return null;
+    }
+    try {
+        $stmt = db()->prepare("SELECT id, username, name, active FROM users WHERE branch_id = ? AND role = 'branch_manager' ORDER BY id ASC LIMIT 1");
+        $stmt->execute([$branchId]);
+        $row = $stmt->fetch();
+        return $row ?: null;
+    } catch (Throwable) {
+        return null;
+    }
+}
+
+function unique_portal_username(string $base): string
+{
+    $clean = strtolower((string) preg_replace('/[^a-z0-9._-]/i', '', trim($base)));
+    $clean = trim($clean, '._-');
+    if ($clean === '') {
+        $clean = 'student';
+    }
+    $candidate = $clean;
+    $stmt = db()->prepare('SELECT COUNT(*) FROM users WHERE LOWER(username) = ?');
+    $n = 2;
+    while ($n < 500) {
+        $stmt->execute([strtolower($candidate)]);
+        if ((int) $stmt->fetchColumn() === 0) {
+            return $candidate;
+        }
+        $candidate = $clean . '_' . $n;
+        $n++;
+    }
+    return $clean . '_' . substr(bin2hex(random_bytes(2)), 0, 4);
+}
+
+function build_student_credentials(string $fullName, string $customUser = '', string $customPass = ''): array
+{
+    $parts = preg_split('/\s+/', trim($fullName)) ?: [];
+    $parts = array_values(array_filter($parts, static fn($p) => $p !== ''));
+    $rawFirst = (string) ($parts[0] ?? 'student');
+    $first = strtolower((string) preg_replace('/[^a-z0-9]/i', '', $rawFirst));
+    if ($first === '') {
+        $first = 'student';
+    }
+    $rawLast = count($parts) > 1 ? (string) $parts[count($parts) - 1] : $rawFirst;
+    $last = strtolower((string) preg_replace('/\s+/', '', trim($rawLast)));
+    if ($last === '') {
+        $last = $first;
+    }
+
+    $baseUser = trim($customUser) !== '' ? trim($customUser) : $first;
+    $username = unique_portal_username($baseUser);
+    $password = trim($customPass) !== '' ? trim($customPass) : $last;
+
+    return ['username' => $username, 'password' => $password];
+}
+
 

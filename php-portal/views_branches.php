@@ -264,6 +264,7 @@ function render_branches(array $user): void
     <?php elseif ($sub === 'manage'):
       $editId = (int) ($_GET['edit'] ?? 0);
       $editing = $editId > 0 ? get_branch($editId) : null;
+      $editingMgr = $editing ? branch_manager_for_branch((int) $editing['id']) : null;
     ?>
       <div class="card" id="branch-form">
         <h2><?= $editing ? 'Edit Branch: ' . e($editing['name']) : 'Add New Branch Campus' ?></h2>
@@ -307,6 +308,28 @@ function render_branches(array $user): void
           <label class="span-full">Notes
             <input type="text" name="notes" placeholder="Optional facilities, labs, or shift focus" value="<?= e($editing['notes'] ?? '') ?>">
           </label>
+          <div class="span-full" style="border-top:1px solid var(--border);padding-top:12px;margin-top:4px">
+            <strong class="sm">Branch Portal Login Account (CMS Login)</strong>
+            <div class="xs muted" style="margin-top:2px">
+              <?php if ($editing && $editingMgr): ?>
+                Current branch login: <span class="mono"><strong>@<?= e($editingMgr['username']) ?></strong></span> — leave password blank to keep current password, or enter a new password (min 6 chars) to reset it.
+              <?php elseif ($editing): ?>
+                No branch manager login assigned yet. Enter both username and password below to create one for this branch.
+              <?php else: ?>
+                Create a separate login for this branch manager. They will sign in via <strong>CMS Login</strong> and only see this branch's students, fees &amp; staff.
+              <?php endif; ?>
+            </div>
+          </div>
+          <label>Manager Username<?= $editing && $editingMgr ? ' (linked)' : '' ?>
+            <input type="text" name="manager_username" maxlength="50" autocomplete="off"
+                   placeholder="e.g. gulberg_mgr"
+                   value="<?= $editing && $editingMgr ? e($editingMgr['username']) : '' ?>"
+                   <?= $editing && $editingMgr ? 'readonly style="background:#f3f4f6"' : '' ?>>
+          </label>
+          <label><?= $editing && $editingMgr ? 'Reset Password (optional)' : 'Manager Password' ?>
+            <input type="password" name="manager_password" minlength="6" autocomplete="new-password"
+                   placeholder="<?= $editing && $editingMgr ? 'Leave blank to keep current' : 'Min 6 characters' ?>">
+          </label>
           <div class="span-full row-end">
             <?php if ($editing): ?>
               <a href="index.php?tab=branches&sub=manage" class="btn btn-outline">Cancel</a>
@@ -347,7 +370,13 @@ function render_branches(array $user): void
                     <div><?= e($b['phone'] ?: '—') ?></div>
                     <div class="xs muted"><?= e($b['email'] ?: '') ?></div>
                   </td>
-                  <td><?= e($b['manager_name'] ?: '—') ?></td>
+                  <?php $mgrAcct = branch_manager_for_branch($bid); ?>
+                  <td>
+                    <div><?= e($b['manager_name'] ?: '—') ?></div>
+                    <?php if ($mgrAcct): ?>
+                      <div class="xs mono muted">@<?= e($mgrAcct['username']) ?></div>
+                    <?php endif; ?>
+                  </td>
                   <td class="num"><?= e($stats[$bid]['all_students']) ?></td>
                   <td class="num"><?= e(fmt_rs($b['monthly_target_revenue'] ?? 0)) ?></td>
                   <td>

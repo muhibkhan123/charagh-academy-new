@@ -7,8 +7,10 @@ function render_tickets(array $user): void
     $statusFilter = trim((string) ($_GET['status'] ?? ''));
     $viewId = (int) ($_GET['view'] ?? 0);
 
-    $sql = 'SELECT t.*, s.name AS student_name, s.category AS course FROM tickets t JOIN students s ON s.id = t.student_id WHERE 1=1';
-    $params = [];
+    $bScope = branch_scope_sql($user);
+    $bsScope = branch_scope_sql($user, 's');
+    $sql = "SELECT t.*, s.name AS student_name, s.category AS course FROM tickets t JOIN students s ON s.id = t.student_id WHERE 1=1{$bsScope['sql']}";
+    $params = $bsScope['params'];
     if ($statusFilter !== '') {
         $sql .= ' AND t.status = ?';
         $params[] = $statusFilter;
@@ -18,17 +20,21 @@ function render_tickets(array $user): void
     $st->execute($params);
     $rows = $st->fetchAll();
 
-    $students = $pdo->query("SELECT id, name, category FROM students WHERE status = 'Active' ORDER BY name ASC")->fetchAll();
+    $stuStmt = $pdo->prepare("SELECT id, name, category FROM students WHERE status = 'Active'{$bScope['sql']} ORDER BY name ASC");
+    $stuStmt->execute($bScope['params']);
+    $students = $stuStmt->fetchAll();
     $counts = ['Open' => 0, 'In Progress' => 0, 'Resolved' => 0, 'Closed' => 0];
-    foreach ($pdo->query('SELECT status, COUNT(*) AS cnt FROM tickets GROUP BY status')->fetchAll() as $cr) {
+    $cStmt = $pdo->prepare("SELECT t.status, COUNT(*) AS cnt FROM tickets t JOIN students s ON s.id = t.student_id WHERE 1=1{$bsScope['sql']} GROUP BY t.status");
+    $cStmt->execute($bsScope['params']);
+    foreach ($cStmt->fetchAll() as $cr) {
         if (isset($counts[$cr['status']])) $counts[$cr['status']] = (int) $cr['cnt'];
     }
 
     $activeTicket = null;
     $messages = [];
     if ($viewId > 0) {
-        $ts = $pdo->prepare('SELECT t.*, s.name AS student_name, s.category AS course, s.phone FROM tickets t JOIN students s ON s.id = t.student_id WHERE t.id = ?');
-        $ts->execute([$viewId]);
+        $ts = $pdo->prepare("SELECT t.*, s.name AS student_name, s.category AS course, s.phone FROM tickets t JOIN students s ON s.id = t.student_id WHERE t.id = ?{$bsScope['sql']}");
+        $ts->execute(array_merge([$viewId], $bsScope['params']));
         $activeTicket = $ts->fetch() ?: null;
         if ($activeTicket) {
             $ms = $pdo->prepare('SELECT * FROM ticket_messages WHERE ticket_id = ? ORDER BY id ASC');
@@ -173,8 +179,14 @@ function render_library(array $user): void
     $pdo = db();
     $sub = (string) ($_GET['sub'] ?? 'catalog');
     $books = $pdo->query('SELECT * FROM library_books ORDER BY title ASC')->fetchAll();
-    $students = $pdo->query("SELECT id, name, category FROM students WHERE status = 'Active' ORDER BY name ASC")->fetchAll();
-    $issues = $pdo->query("SELECT li.*, lb.title AS book_title, s.name AS student_name, s.category FROM library_issues li JOIN library_books lb ON lb.id = li.book_id JOIN students s ON s.id = li.student_id ORDER BY CASE WHEN li.status = 'Issued' THEN 0 ELSE 1 END, li.due_date ASC")->fetchAll();
+    $bScope = branch_scope_sql($user);
+    $bsScope = branch_scope_sql($user, 's');
+    $stStmt = $pdo->prepare("SELECT id, name, category FROM students WHERE status = 'Active'{$bScope['sql']} ORDER BY name ASC");
+    $stStmt->execute($bScope['params']);
+    $students = $stStmt->fetchAll();
+    $isStmt = $pdo->prepare("SELECT li.*, lb.title AS book_title, s.name AS student_name, s.category FROM library_issues li JOIN library_books lb ON lb.id = li.book_id JOIN students s ON s.id = li.student_id WHERE 1=1{$bsScope['sql']} ORDER BY CASE WHEN li.status = 'Issued' THEN 0 ELSE 1 END, li.due_date ASC");
+    $isStmt->execute($bsScope['params']);
+    $issues = $isStmt->fetchAll();
     $editBook = null;
     if (!empty($_GET['edit_book'])) {
         $eb = $pdo->prepare('SELECT * FROM library_books WHERE id = ?');
@@ -333,8 +345,9 @@ function render_assets(array $user): void
 {
     $pdo = db();
     $condFilter = trim((string) ($_GET['condition'] ?? ''));
-    $sql = 'SELECT * FROM assets WHERE 1=1';
-    $params = [];
+    $bScope = branch_scope_sql($user);
+    $sql = "SELECT * FROM assets WHERE 1=1{$bScope['sql']}";
+    $params = $bScope['params'];
     if ($condFilter !== '') {
         $sql .= ' AND condition_status = ?';
         $params[] = $condFilter;
@@ -346,12 +359,14 @@ function render_assets(array $user): void
 
     $editAsset = null;
     if (!empty($_GET['edit'])) {
-        $ea = $pdo->prepare('SELECT * FROM assets WHERE id = ?');
-        $ea->execute([(int) $_GET['edit']]);
+        $ea = $pdo->prepare("SELECT * FROM assets WHERE id = ?{$bScope['sql']}");
+        $ea->execute(array_merge([(int) $_GET['edit']], $bScope['params']));
         $editAsset = $ea->fetch() ?: null;
     }
     $totalVal = 0.0; $needsFix = 0;
-    foreach ($pdo->query('SELECT cost, condition_status FROM assets')->fetchAll() as $a) {
+    $totQ = $pdo->prepare("SELECT cost, condition_status FROM assets WHERE 1=1{$bScope['sql']}");
+    $totQ->execute($bScope['params']);
+    foreach ($totQ->fetchAll() as $a) {
         $totalVal += (float) $a['cost'];
         if (in_array($a['condition_status'], ['Needs Repair', 'Damaged'], true)) $needsFix++;
     }
@@ -454,11 +469,12 @@ function render_student_view(array $user): void
 {
     $pdo = db();
     $sid = (int) ($_GET['id'] ?? 0);
-    $st = $pdo->prepare('SELECT * FROM students WHERE id = ?');
-    $st->execute([$sid]);
+    $bScope = branch_scope_sql($user);
+    $st = $pdo->prepare("SELECT * FROM students WHERE id = ?{$bScope['sql']}");
+    $st->execute(array_merge([$sid], $bScope['params']));
     $s = $st->fetch();
     if (!$s) {
-        echo '<div class="card muted">Student record not found. <a href="index.php?tab=students" class="link-sm">Back to directory</a></div>';
+        echo '<div class="card muted">Student record not found in your branch. <a href="index.php?tab=students" class="link-sm">Back to directory</a></div>';
         return;
     }
 

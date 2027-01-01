@@ -6,13 +6,20 @@ function render_gate_passes(array $user): void
     $pdo = db();
     $canWrite = has_perm($user, 'attendanceWrite');
     $settings = get_settings();
-    $students = $pdo->query("SELECT id, name, fname, category, phone, guardian_phone FROM students WHERE status = 'Active' ORDER BY name ASC")->fetchAll();
-    $passes = $pdo->query(
-        'SELECT g.*, s.name AS student_name, s.category AS course, s.guardian_phone, s.phone AS student_phone
+    $bScope = branch_scope_sql($user);
+    $bgScope = branch_scope_sql($user, 'g');
+    $stStmt = $pdo->prepare("SELECT id, name, fname, category, phone, guardian_phone FROM students WHERE status = 'Active'{$bScope['sql']} ORDER BY name ASC");
+    $stStmt->execute($bScope['params']);
+    $students = $stStmt->fetchAll();
+    $gpStmt = $pdo->prepare(
+        "SELECT g.*, s.name AS student_name, s.category AS course, s.guardian_phone, s.phone AS student_phone
          FROM gate_passes g
          LEFT JOIN students s ON s.id = g.student_id
-         ORDER BY g.id DESC LIMIT 120'
-    )->fetchAll();
+         WHERE 1=1{$bgScope['sql']}
+         ORDER BY g.id DESC LIMIT 120"
+    );
+    $gpStmt->execute($bgScope['params']);
+    $passes = $gpStmt->fetchAll();
     $openCnt = count(array_filter($passes, fn($p) => $p['status'] === 'Open'));
     $todayCnt = count(array_filter($passes, fn($p) => $p['issued_date'] === today_iso()));
     ?>
@@ -111,14 +118,21 @@ function render_transport(array $user): void
     if (!in_array($sub, ['routes', 'allocations'], true)) {
         $sub = 'routes';
     }
-    $routes = $pdo->query('SELECT * FROM transport_routes ORDER BY active DESC, route_name ASC')->fetchAll();
-    $allocs = $pdo->query(
-        'SELECT a.*, r.route_name, r.vehicle_no, s.name AS student_name, s.category AS course, s.phone
+    $bScope = branch_scope_sql($user);
+    $brScope = branch_scope_sql($user, 'r');
+    $rtStmt = $pdo->prepare("SELECT * FROM transport_routes WHERE 1=1{$bScope['sql']} ORDER BY active DESC, route_name ASC");
+    $rtStmt->execute($bScope['params']);
+    $routes = $rtStmt->fetchAll();
+    $alStmt = $pdo->prepare(
+        "SELECT a.*, r.route_name, r.vehicle_no, s.name AS student_name, s.category AS course, s.phone
          FROM transport_allocations a
-         LEFT JOIN transport_routes r ON r.id = a.route_id
+         JOIN transport_routes r ON r.id = a.route_id
          LEFT JOIN students s ON s.id = a.student_id
-         ORDER BY a.status ASC, a.id DESC'
-    )->fetchAll();
+         WHERE 1=1{$brScope['sql']}
+         ORDER BY a.status ASC, a.id DESC"
+    );
+    $alStmt->execute($brScope['params']);
+    $allocs = $alStmt->fetchAll();
     $seatMap = [];
     $monthlyRev = 0.0;
     $activeSeats = 0;
@@ -225,7 +239,9 @@ function render_transport(array $user): void
       </div>
     <?php else: ?>
       <?php if ($canWrite):
-        $students = $pdo->query("SELECT id, name, category FROM students WHERE status = 'Active' ORDER BY name ASC")->fetchAll();
+        $stuStmt = $pdo->prepare("SELECT id, name, category FROM students WHERE status = 'Active'{$bScope['sql']} ORDER BY name ASC");
+        $stuStmt->execute($bScope['params']);
+        $students = $stuStmt->fetchAll();
         $activeRoutes = array_filter($routes, fn($r) => (int) $r['active'] === 1);
       ?>
         <div class="card">
@@ -428,14 +444,21 @@ function render_store(array $user): void
     if (!in_array($sub, ['inventory', 'sales'], true)) {
         $sub = 'inventory';
     }
-    $items = $pdo->query('SELECT * FROM store_items ORDER BY category ASC, name ASC')->fetchAll();
-    $sales = $pdo->query(
-        'SELECT sl.*, i.name AS item_name, i.sku, s.name AS student_name
+    $bScope = branch_scope_sql($user);
+    $biScope = branch_scope_sql($user, 'i');
+    $itStmt = $pdo->prepare("SELECT * FROM store_items WHERE 1=1{$bScope['sql']} ORDER BY category ASC, name ASC");
+    $itStmt->execute($bScope['params']);
+    $items = $itStmt->fetchAll();
+    $slStmt = $pdo->prepare(
+        "SELECT sl.*, i.name AS item_name, i.sku, s.name AS student_name
          FROM store_sales sl
-         LEFT JOIN store_items i ON i.id = sl.item_id
+         JOIN store_items i ON i.id = sl.item_id
          LEFT JOIN students s ON s.id = sl.student_id
-         ORDER BY sl.id DESC LIMIT 100'
-    )->fetchAll();
+         WHERE 1=1{$biScope['sql']}
+         ORDER BY sl.id DESC LIMIT 100"
+    );
+    $slStmt->execute($biScope['params']);
+    $sales = $slStmt->fetchAll();
     $lowStock = 0; $stockVal = 0.0; $salesTotal = 0.0;
     foreach ($items as $it) {
         if ((int) $it['stock_qty'] <= (int) $it['reorder_level']) $lowStock++;
@@ -539,7 +562,9 @@ function render_store(array $user): void
       </div>
     <?php else: ?>
       <?php if ($canWrite):
-        $students = $pdo->query("SELECT id, name, category FROM students WHERE status = 'Active' ORDER BY name ASC")->fetchAll();
+        $stuStmt = $pdo->prepare("SELECT id, name, category FROM students WHERE status = 'Active'{$bScope['sql']} ORDER BY name ASC");
+        $stuStmt->execute($bScope['params']);
+        $students = $stuStmt->fetchAll();
       ?>
         <div class="card">
           <h2>Sell or Issue Item</h2>
@@ -605,14 +630,19 @@ function render_guardian_log(array $user): void
 {
     $pdo = db();
     $canWrite = has_perm($user, 'studentsWrite');
-    $students = $pdo->query("SELECT id, name, fname, phone, guardian_phone, category FROM students WHERE status != 'Dropped' ORDER BY name ASC")->fetchAll();
+    $bScope = branch_scope_sql($user);
+    $bsScope = branch_scope_sql($user, 's');
+    $stStmt = $pdo->prepare("SELECT id, name, fname, phone, guardian_phone, category FROM students WHERE status != 'Dropped'{$bScope['sql']} ORDER BY name ASC");
+    $stStmt->execute($bScope['params']);
+    $students = $stStmt->fetchAll();
     $topicFilter = trim((string) ($_GET['topic'] ?? ''));
-    $sql = 'SELECT l.*, s.name AS student_name, s.category AS course
+    $sql = "SELECT l.*, s.name AS student_name, s.category AS course
             FROM guardian_logs l
-            LEFT JOIN students s ON s.id = l.student_id';
-    $params = [];
+            JOIN students s ON s.id = l.student_id
+            WHERE 1=1{$bsScope['sql']}";
+    $params = $bsScope['params'];
     if ($topicFilter !== '') {
-        $sql .= ' WHERE l.topic = ?';
+        $sql .= ' AND l.topic = ?';
         $params[] = $topicFilter;
     }
     $sql .= ' ORDER BY l.id DESC LIMIT 120';

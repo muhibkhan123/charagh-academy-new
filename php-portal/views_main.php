@@ -431,8 +431,9 @@ function render_inquiries(array $user): void
     $statusFilter = trim((string) ($_GET['status'] ?? ''));
     $search = trim((string) ($_GET['q'] ?? ''));
 
-    $sql = 'SELECT * FROM inquiries WHERE 1=1';
-    $params = [];
+    $bScope = branch_scope_sql($user);
+    $sql = "SELECT * FROM inquiries WHERE 1=1{$bScope['sql']}";
+    $params = $bScope['params'];
     if ($statusFilter !== '') {
         $sql .= ' AND status = ?';
         $params[] = $statusFilter;
@@ -449,8 +450,8 @@ function render_inquiries(array $user): void
 
     $editRow = null;
     if (!empty($_GET['edit']) && has_perm($user, 'inquiriesWrite')) {
-        $es = $pdo->prepare('SELECT * FROM inquiries WHERE id = ?');
-        $es->execute([(int) $_GET['edit']]);
+        $es = $pdo->prepare("SELECT * FROM inquiries WHERE id = ?{$bScope['sql']}");
+        $es->execute(array_merge([(int) $_GET['edit']], $bScope['params']));
         $editRow = $es->fetch() ?: null;
     }
 
@@ -582,8 +583,10 @@ function render_students(array $user): void
     $courseFilter = trim((string) ($_GET['course'] ?? ''));
     $statusFilter = trim((string) ($_GET['status'] ?? ''));
 
-    $sql = 'SELECT * FROM students WHERE 1=1';
-    $params = [];
+    $bScope = branch_scope_sql($user);
+    $bsScope = branch_scope_sql($user, 's');
+    $sql = "SELECT * FROM students WHERE 1=1{$bScope['sql']}";
+    $params = $bScope['params'];
     if ($q !== '') {
         $sql .= ' AND (name LIKE ? OR fname LIKE ? OR phone LIKE ? OR CAST(id AS CHAR) LIKE ?)';
         $like = "%{$q}%";
@@ -602,9 +605,11 @@ function render_students(array $user): void
     $stmt->execute($params);
     $students = $stmt->fetchAll();
 
-    // Attendance percentages per student
+    // Attendance percentages per student (branch-scoped)
     $attMap = [];
-    foreach ($pdo->query('SELECT student_id, status, COUNT(*) AS cnt FROM attendance GROUP BY student_id, status')->fetchAll() as $ar) {
+    $attQ = $pdo->prepare("SELECT a.student_id, a.status, COUNT(*) AS cnt FROM attendance a JOIN students s ON s.id = a.student_id WHERE 1=1{$bsScope['sql']} GROUP BY a.student_id, a.status");
+    $attQ->execute($bsScope['params']);
+    foreach ($attQ->fetchAll() as $ar) {
         $sid = (int) $ar['student_id'];
         if (!isset($attMap[$sid])) $attMap[$sid] = ['total' => 0, 'present' => 0];
         $attMap[$sid]['total'] += (int) $ar['cnt'];
@@ -612,10 +617,16 @@ function render_students(array $user): void
     }
 
     $editStudent = null;
+    $editStudentLogin = null;
     if (!empty($_GET['edit']) && has_perm($user, 'studentsWrite')) {
-        $es = $pdo->prepare('SELECT * FROM students WHERE id = ?');
-        $es->execute([(int) $_GET['edit']]);
+        $es = $pdo->prepare("SELECT * FROM students WHERE id = ?{$bScope['sql']}");
+        $es->execute(array_merge([(int) $_GET['edit']], $bScope['params']));
         $editStudent = $es->fetch() ?: null;
+        if ($editStudent) {
+            $ls = $pdo->prepare("SELECT username FROM users WHERE student_id = ? AND role = 'student' LIMIT 1");
+            $ls->execute([(int) $editStudent['id']]);
+            $editStudentLogin = $ls->fetchColumn() ?: null;
+        }
     }
     ?>
     <div class="page-head">
@@ -672,7 +683,7 @@ function render_students(array $user): void
           <button type="submit" class="btn btn-gold">Import CSV</button>
           <a href="index.php?export=csv&type=students_template" class="link-sm" style="align-self:center">Download sample template</a>
         </form>
-        <p class="muted xs" style="margin:8px 0 0">Max 2 MB CSV. Automatically creates portal logins (<span class="mono">std_ID</span>) with random temporary passwords.</p>
+        <p class="muted xs" style="margin:8px 0 0">Max 2 MB CSV. Automatically creates portal logins (default username = first name, default password = last name) assigned to the active branch.</p>
       </details>
 
       <details id="add-student" class="card collapsible" <?= $editStudent ? 'open' : '' ?>>
@@ -722,7 +733,8 @@ function render_students(array $user): void
             </select>
           </label>
           <?php if (!$editStudent): ?>
-            <label>Portal Password (optional)<input type="text" name="portal_password" placeholder="Auto-generated if empty"></label>
+            <label>Portal Username (optional)<input type="text" name="portal_username" autocomplete="off" placeholder="Default: first name (lowercase)"></label>
+            <label>Portal Password (optional)<input type="text" name="portal_password" autocomplete="new-password" placeholder="Default: last name (lowercase)"></label>
           <?php endif; ?>
           <label class="span-2">Address<input type="text" name="address" value="<?= e($editStudent['address'] ?? '') ?>"></label>
           <label>Student Photo (JPG/PNG/WEBP, max 2 MB)
@@ -747,7 +759,7 @@ function render_students(array $user): void
               <input type="hidden" name="action" value="reset_student_password">
               <input type="hidden" name="return_tab" value="students">
               <input type="hidden" name="student_id" value="<?= e($editStudent['id']) ?>">
-              <strong class="xs">Reset Portal Password (@std_<?= e($editStudent['id']) ?>):</strong>
+              <strong class="xs">Reset Portal Password (@<?= e($editStudentLogin ?: ('std_' . $editStudent['id'])) ?>):</strong>
               <input type="text" name="new_password" placeholder="Leave blank for random password" style="width:230px">
               <button type="submit" class="btn btn-xs btn-gold">Reset Password</button>
             </form>
@@ -874,8 +886,10 @@ function render_attendance(array $user): void
         return;
     }
 
-    $sql = "SELECT * FROM students WHERE status = 'Active'";
-    $params = [];
+    $bScope = branch_scope_sql($user);
+    $bsScope = branch_scope_sql($user, 's');
+    $sql = "SELECT * FROM students WHERE status = 'Active'{$bScope['sql']}";
+    $params = $bScope['params'];
     if ($courseFilter !== '') {
         $sql .= ' AND category = ?';
         $params[] = $courseFilter;
@@ -885,8 +899,8 @@ function render_attendance(array $user): void
     $stmt->execute($params);
     $students = $stmt->fetchAll();
 
-    $attStmt = $pdo->prepare('SELECT * FROM attendance WHERE att_date = ?');
-    $attStmt->execute([$date]);
+    $attStmt = $pdo->prepare("SELECT a.* FROM attendance a JOIN students s ON s.id = a.student_id WHERE a.att_date = ?{$bsScope['sql']}");
+    $attStmt->execute(array_merge([$date], $bsScope['params']));
     $existing = [];
     $counts = ['Present' => 0, 'Absent' => 0, 'Late' => 0, 'Leave' => 0];
     foreach ($attStmt->fetchAll() as $a) {

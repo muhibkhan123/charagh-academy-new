@@ -7,11 +7,15 @@ function render_fees(array $user): void
     $sub = (string) ($_GET['sub'] ?? 'collect');
     $methodFilter = trim((string) ($_GET['method'] ?? ''));
     $qFilter = trim((string) ($_GET['q'] ?? ''));
-    $students = $pdo->query('SELECT * FROM students ORDER BY name ASC')->fetchAll();
+    $bScope = branch_scope_sql($user);
+    $bsScope = branch_scope_sql($user, 's');
+    $stStmt = $pdo->prepare("SELECT * FROM students WHERE 1=1{$bScope['sql']} ORDER BY name ASC");
+    $stStmt->execute($bScope['params']);
+    $students = $stStmt->fetchAll();
     $withDues = array_filter($students, static fn($s) => student_arrears($s) > 0);
 
-    $paySql = 'SELECT * FROM fee_payments WHERE 1=1';
-    $payParams = [];
+    $paySql = "SELECT * FROM fee_payments WHERE 1=1{$bScope['sql']}";
+    $payParams = $bScope['params'];
     if ($methodFilter !== '') {
         $paySql .= ' AND method = ?';
         $payParams[] = $methodFilter;
@@ -26,7 +30,9 @@ function render_fees(array $user): void
     $payStmt->execute($payParams);
     $payments = $payStmt->fetchAll();
 
-    $installments = $pdo->query('SELECT i.*, s.name AS student_name, s.category, s.phone FROM installments i JOIN students s ON s.id = i.student_id ORDER BY i.due_date ASC, i.id DESC')->fetchAll();
+    $instStmt = $pdo->prepare("SELECT i.*, s.name AS student_name, s.category, s.phone FROM installments i JOIN students s ON s.id = i.student_id WHERE 1=1{$bsScope['sql']} ORDER BY i.due_date ASC, i.id DESC");
+    $instStmt->execute($bsScope['params']);
+    $installments = $instStmt->fetchAll();
     ?>
     <div class="page-head">
       <div>
@@ -259,8 +265,9 @@ function render_finances(array $user): void
     $typeFilter = trim((string) ($_GET['type'] ?? ''));
     $qFilter = trim((string) ($_GET['q'] ?? ''));
 
-    $sql = 'SELECT * FROM transactions WHERE 1=1';
-    $params = [];
+    $bScope = branch_scope_sql($user);
+    $sql = "SELECT * FROM transactions WHERE 1=1{$bScope['sql']}";
+    $params = $bScope['params'];
     if (in_array($typeFilter, ['income', 'expense'], true)) {
         $sql .= ' AND tx_type = ?';
         $params[] = $typeFilter;
@@ -277,7 +284,9 @@ function render_finances(array $user): void
 
     $recurring = $pdo->query('SELECT * FROM recurring_expenses ORDER BY day_of_month ASC')->fetchAll();
     $totalIn = 0.0; $totalOut = 0.0;
-    foreach ($pdo->query('SELECT tx_type, SUM(amount) AS total FROM transactions GROUP BY tx_type')->fetchAll() as $tot) {
+    $totStmt = $pdo->prepare("SELECT tx_type, SUM(amount) AS total FROM transactions WHERE 1=1{$bScope['sql']} GROUP BY tx_type");
+    $totStmt->execute($bScope['params']);
+    foreach ($totStmt->fetchAll() as $tot) {
         if ($tot['tx_type'] === 'income') $totalIn = (float) $tot['total'];
         else $totalOut = (float) $tot['total'];
     }
@@ -416,14 +425,17 @@ function render_hr_payroll(array $user): void
     $pdo = db();
     $sub = (string) ($_GET['sub'] ?? (!empty($_GET['edit_staff']) ? 'directory' : 'payroll'));
     $month = preg_match('/^\d{4}-\d{2}$/', (string) ($_GET['month'] ?? '')) ? (string) $_GET['month'] : current_month();
-    $staff = $pdo->query('SELECT * FROM staff_profiles ORDER BY active DESC, name ASC')->fetchAll();
-    $pStmt = $pdo->prepare('SELECT * FROM payroll_records WHERE pay_month = ? ORDER BY staff_name ASC');
-    $pStmt->execute([$month]);
+    $bScope = branch_scope_sql($user);
+    $stQ = $pdo->prepare("SELECT * FROM staff_profiles WHERE 1=1{$bScope['sql']} ORDER BY active DESC, name ASC");
+    $stQ->execute($bScope['params']);
+    $staff = $stQ->fetchAll();
+    $pStmt = $pdo->prepare("SELECT * FROM payroll_records WHERE pay_month = ?{$bScope['sql']} ORDER BY staff_name ASC");
+    $pStmt->execute(array_merge([$month], $bScope['params']));
     $payroll = $pStmt->fetchAll();
     $editStaff = null;
     if (!empty($_GET['edit_staff']) && has_perm($user, 'hrWrite')) {
-        $es = $pdo->prepare('SELECT * FROM staff_profiles WHERE id = ?');
-        $es->execute([(int) $_GET['edit_staff']]);
+        $es = $pdo->prepare("SELECT * FROM staff_profiles WHERE id = ?{$bScope['sql']}");
+        $es->execute(array_merge([(int) $_GET['edit_staff']], $bScope['params']));
         $editStaff = $es->fetch() ?: null;
     }
     ?>
@@ -776,8 +788,14 @@ function render_assessments(array $user): void
     $courses = $pdo->query('SELECT name FROM courses ORDER BY name')->fetchAll(PDO::FETCH_COLUMN);
     $mcqs = $pdo->query('SELECT * FROM mcq_bank ORDER BY subject, id DESC')->fetchAll();
     $tests = $pdo->query('SELECT * FROM tests ORDER BY id DESC')->fetchAll();
-    $students = $pdo->query("SELECT * FROM students WHERE status = 'Active' ORDER BY name")->fetchAll();
-    $results = $pdo->query('SELECT r.*, s.name AS student_name, s.category FROM test_results r JOIN students s ON s.id = r.student_id ORDER BY r.id DESC')->fetchAll();
+    $bScope = branch_scope_sql($user);
+    $bsScope = branch_scope_sql($user, 's');
+    $stStmt = $pdo->prepare("SELECT * FROM students WHERE status = 'Active'{$bScope['sql']} ORDER BY name");
+    $stStmt->execute($bScope['params']);
+    $students = $stStmt->fetchAll();
+    $resStmt = $pdo->prepare("SELECT r.*, s.name AS student_name, s.category FROM test_results r JOIN students s ON s.id = r.student_id WHERE 1=1{$bsScope['sql']} ORDER BY r.id DESC");
+    $resStmt->execute($bsScope['params']);
+    $results = $resStmt->fetchAll();
     $editMcq = null;
     if (!empty($_GET['edit_mcq']) && has_perm($user, 'assessmentsWrite')) {
         $em = $pdo->prepare('SELECT * FROM mcq_bank WHERE id = ?');

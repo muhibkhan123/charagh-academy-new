@@ -11,13 +11,17 @@ function render_scholarships(array $user): void
     $canWrite = has_perm($user, 'feesWrite');
     $courses = $pdo->query('SELECT name FROM courses ORDER BY name ASC')->fetchAll(PDO::FETCH_COLUMN);
     $schemes = $pdo->query('SELECT * FROM scholarships ORDER BY active DESC, id DESC')->fetchAll();
-    $awards = $pdo->query(
-        'SELECT a.*, s.name AS student_name, s.category AS student_course, s.total_fee, s.discount, s.paid, sc.name AS scheme_name, sc.scheme_type, sc.scheme_value
+    $bsScope = branch_scope_sql($user, 's');
+    $awStmt = $pdo->prepare(
+        "SELECT a.*, s.name AS student_name, s.category AS student_course, s.total_fee, s.discount, s.paid, sc.name AS scheme_name, sc.scheme_type, sc.scheme_value
          FROM scholarship_awards a
-         LEFT JOIN students s ON s.id = a.student_id
+         JOIN students s ON s.id = a.student_id
          LEFT JOIN scholarships sc ON sc.id = a.scholarship_id
-         ORDER BY a.id DESC'
-    )->fetchAll();
+         WHERE 1=1{$bsScope['sql']}
+         ORDER BY a.id DESC"
+    );
+    $awStmt->execute($bsScope['params']);
+    $awards = $awStmt->fetchAll();
     $totalWaived = 0.0;
     foreach ($awards as $aw) {
         $totalWaived += (float) $aw['discount_amount'];
@@ -115,7 +119,10 @@ function render_scholarships(array $user): void
       </div>
     <?php else: ?>
       <?php if ($canWrite):
-        $students = $pdo->query("SELECT id, name, category, total_fee, discount, paid FROM students WHERE status = 'Active' ORDER BY name ASC")->fetchAll();
+        $bScope = branch_scope_sql($user);
+        $stuStmt = $pdo->prepare("SELECT id, name, category, total_fee, discount, paid FROM students WHERE status = 'Active'{$bScope['sql']} ORDER BY name ASC");
+        $stuStmt->execute($bScope['params']);
+        $students = $stuStmt->fetchAll();
         $activeList = array_filter($schemes, fn($r) => (int) $r['active'] === 1);
       ?>
         <div class="card">
@@ -186,8 +193,13 @@ function render_batches(array $user): void
     $pdo = db();
     $canWrite = has_perm($user, 'studentsWrite');
     $courses = $pdo->query('SELECT name FROM courses ORDER BY name ASC')->fetchAll(PDO::FETCH_COLUMN);
-    $batches = $pdo->query('SELECT * FROM batches ORDER BY CASE status WHEN \'Active\' THEN 1 WHEN \'Planned\' THEN 2 ELSE 3 END, id DESC')->fetchAll();
-    $enrollRows = $pdo->query("SELECT category, batch, COUNT(*) AS cnt FROM students WHERE status = 'Active' GROUP BY category, batch")->fetchAll();
+    $bScope = branch_scope_sql($user);
+    $btStmt = $pdo->prepare("SELECT * FROM batches WHERE 1=1{$bScope['sql']} ORDER BY CASE status WHEN 'Active' THEN 1 WHEN 'Planned' THEN 2 ELSE 3 END, id DESC");
+    $btStmt->execute($bScope['params']);
+    $batches = $btStmt->fetchAll();
+    $enStmt = $pdo->prepare("SELECT category, batch, COUNT(*) AS cnt FROM students WHERE status = 'Active'{$bScope['sql']} GROUP BY category, batch");
+    $enStmt->execute($bScope['params']);
+    $enrollRows = $enStmt->fetchAll();
     $enrollMap = [];
     foreach ($enrollRows as $er) {
         $enrollMap[strtolower($er['category'] . '|' . $er['batch'])] = (int) $er['cnt'];
@@ -323,14 +335,18 @@ function render_reminders(array $user): void
     $tpl = trim((string) ($settings['fee_reminder_template'] ?? '')) !== '' ? (string) $settings['fee_reminder_template'] : $defaultTpl;
 
     $today = today_iso();
-    $ovStmt = $pdo->prepare("SELECT student_id, MIN(due_date) AS earliest_due, COUNT(*) AS overdue_cnt FROM installments WHERE status = 'Pending' AND due_date < ? GROUP BY student_id");
-    $ovStmt->execute([$today]);
+    $bScope = branch_scope_sql($user);
+    $bsScope = branch_scope_sql($user, 's');
+    $ovStmt = $pdo->prepare("SELECT i.student_id, MIN(i.due_date) AS earliest_due, COUNT(*) AS overdue_cnt FROM installments i JOIN students s ON s.id = i.student_id WHERE i.status = 'Pending' AND i.due_date < ?{$bsScope['sql']} GROUP BY i.student_id");
+    $ovStmt->execute(array_merge([$today], $bsScope['params']));
     $overdueRows = $ovStmt->fetchAll();
     $overdueMap = [];
     foreach ($overdueRows as $or) {
         $overdueMap[(int) $or['student_id']] = $or;
     }
-    $students = $pdo->query("SELECT * FROM students WHERE status != 'Dropped' ORDER BY name ASC")->fetchAll();
+    $stuStmt = $pdo->prepare("SELECT * FROM students WHERE status != 'Dropped'{$bScope['sql']} ORDER BY name ASC");
+    $stuStmt->execute($bScope['params']);
+    $students = $stuStmt->fetchAll();
     $defaulters = [];
     $totalDue = 0.0;
     $criticalCnt = 0;
@@ -345,12 +361,15 @@ function render_reminders(array $user): void
     }
     usort($defaulters, fn($a, $b) => [$b['days_late'], $b['arrears']] <=> [$a['days_late'], $a['arrears']]);
 
-    $history = $pdo->query(
-        'SELECT r.*, s.name AS student_name, s.phone AS student_phone, s.category AS course
+    $hStmt = $pdo->prepare(
+        "SELECT r.*, s.name AS student_name, s.phone AS student_phone, s.category AS course
          FROM fee_reminders r
-         LEFT JOIN students s ON s.id = r.student_id
-         ORDER BY r.id DESC LIMIT 120'
-    )->fetchAll();
+         JOIN students s ON s.id = r.student_id
+         WHERE 1=1{$bsScope['sql']}
+         ORDER BY r.id DESC LIMIT 120"
+    );
+    $hStmt->execute($bsScope['params']);
+    $history = $hStmt->fetchAll();
     $promisedCnt = count(array_filter($history, fn($h) => $h['status'] === 'Promised'));
     ?>
     <div class="page-head">
@@ -635,7 +654,10 @@ function render_exams(array $user): void
     $pdo = db();
     $canWrite = has_perm($user, 'assessmentsWrite');
     $courses = $pdo->query('SELECT name FROM courses ORDER BY name ASC')->fetchAll(PDO::FETCH_COLUMN);
-    $exams = $pdo->query('SELECT * FROM exam_schedules ORDER BY exam_date ASC, start_time ASC')->fetchAll();
+    $bScope = branch_scope_sql($user);
+    $exStmt = $pdo->prepare("SELECT * FROM exam_schedules WHERE 1=1{$bScope['sql']} ORDER BY exam_date ASC, start_time ASC");
+    $exStmt->execute($bScope['params']);
+    $exams = $exStmt->fetchAll();
     $today = today_iso();
     $upcoming = count(array_filter($exams, fn($e) => $e['status'] === 'Scheduled' && $e['exam_date'] >= $today));
     $completed = count(array_filter($exams, fn($e) => $e['status'] === 'Completed'));
