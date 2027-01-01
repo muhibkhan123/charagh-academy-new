@@ -1,0 +1,424 @@
+<?php
+declare(strict_types=1);
+
+require_once __DIR__ . '/db.php';
+ensure_schema();
+
+$user = require_login();
+$settings = get_settings();
+$pdo = db();
+$doc = preg_replace('/[^a-z]/', '', strtolower((string) ($_GET['doc'] ?? '')));
+$id = (int) ($_GET['id'] ?? 0);
+
+// Authorization helper for student ownership
+$isStudent = ($user['role'] ?? '') === 'student';
+$ownStudentId = (int) ($user['student_id'] ?? 0);
+
+$title = 'Printable Document';
+$bodyHtml = '';
+
+if ($doc === 'receipt') {
+    $stmt = $pdo->prepare('SELECT * FROM fee_payments WHERE id = ?');
+    $stmt->execute([$id]);
+    $p = $stmt->fetch();
+    if (!$p) {
+        http_response_code(404);
+        exit('Receipt not found.');
+    }
+    if ($isStudent && (int) $p['student_id'] !== $ownStudentId) {
+        http_response_code(403);
+        exit('Access denied.');
+    }
+    if (!$isStudent) {
+        require_perm('feesRead');
+    }
+    $title = 'Fee Receipt ' . $p['receipt_no'];
+    ob_start(); ?>
+    <div class="doc-box">
+      <div class="doc-header">
+        <img src="<?= e($settings['logo']) ?>" alt="" class="logo">
+        <div>
+          <h1><?= e($settings['name']) ?></h1>
+          <p><?= e($settings['tagline']) ?> · <?= e($settings['address']) ?> · <?= e($settings['mobile']) ?></p>
+        </div>
+        <div class="badge">FEE RECEIPT</div>
+      </div>
+      <div class="meta-grid">
+        <div><span>Receipt No:</span> <strong class="mono"><?= e($p['receipt_no']) ?></strong></div>
+        <div><span>Date:</span> <strong><?= e($p['pay_date']) ?></strong></div>
+        <div><span>Student:</span> <strong><?= e($p['student_name']) ?> (#<?= e($p['student_id']) ?>)</strong></div>
+        <div><span>Course:</span> <strong><?= e($p['course']) ?></strong></div>
+        <div><span>Method:</span> <strong><?= e($p['method']) ?></strong></div>
+        <div><span>Received By:</span> <strong><?= e($p['received_by']) ?></strong></div>
+      </div>
+      <table class="tbl">
+        <thead><tr><th>Description</th><th class="num">Amount</th></tr></thead>
+        <tbody>
+          <tr><td>Tuition Fee Payment <?= $p['note'] ? '— ' . e($p['note']) : '' ?></td><td class="num"><strong><?= e(fmt_rs($p['amount'])) ?></strong></td></tr>
+          <tr><td>Remaining Balance After Payment</td><td class="num"><?= e(fmt_rs($p['arrears_after'])) ?></td></tr>
+        </tbody>
+      </table>
+      <div class="sig-row">
+        <div>Accountant Signature</div>
+        <div>Authorized Stamp</div>
+      </div>
+    </div>
+    <?php $bodyHtml = ob_get_clean();
+} elseif ($doc === 'demand') {
+    if ($isStudent && $id !== $ownStudentId) {
+        http_response_code(403);
+        exit('Access denied.');
+    }
+    if (!$isStudent) {
+        require_perm('feesRead');
+    }
+    $stmt = $pdo->prepare('SELECT * FROM students WHERE id = ?');
+    $stmt->execute([$id]);
+    $s = $stmt->fetch();
+    if (!$s) exit('Student not found.');
+    $net = student_net_fee($s);
+    $arr = student_arrears($s);
+    $title = 'Fee Demand Slip #' . $s['id'];
+    ob_start(); ?>
+    <div class="doc-box">
+      <div class="doc-header">
+        <img src="<?= e($settings['logo']) ?>" alt="" class="logo">
+        <div>
+          <h1><?= e($settings['name']) ?></h1>
+          <p><?= e($settings['address']) ?> · <?= e($settings['mobile']) ?></p>
+        </div>
+        <div class="badge">FEE REMINDER</div>
+      </div>
+      <p>Dear <strong><?= e($s['fname']) ?></strong>, this is a friendly reminder regarding the tuition balance for <strong><?= e($s['name']) ?></strong> (Reg #<?= e($s['id']) ?>, <?= e($s['category']) ?>).</p>
+      <table class="tbl">
+        <tbody>
+          <tr><td>Total Fee</td><td class="num"><?= e(fmt_rs($s['total_fee'])) ?></td></tr>
+          <tr><td>Discount</td><td class="num"><?= e(fmt_rs($s['discount'])) ?></td></tr>
+          <tr><td>Net Payable</td><td class="num"><?= e(fmt_rs($net)) ?></td></tr>
+          <tr><td>Amount Paid</td><td class="num"><?= e(fmt_rs($s['paid'])) ?></td></tr>
+          <tr><td><strong>Balance Due</strong></td><td class="num"><strong style="color:#b91c1c"><?= e(fmt_rs($arr)) ?></strong></td></tr>
+        </tbody>
+      </table>
+      <div class="sig-row"><div>Date: <?= e(today_iso()) ?></div><div>Accounts Office</div></div>
+    </div>
+    <?php $bodyHtml = ob_get_clean();
+} elseif ($doc === 'idcard') {
+    if ($isStudent && $id !== $ownStudentId) {
+        http_response_code(403);
+        exit('Access denied.');
+    }
+    $stmt = $pdo->prepare('SELECT * FROM students WHERE id = ?');
+    $stmt->execute([$id]);
+    $s = $stmt->fetch();
+    if (!$s) exit('Student not found.');
+    $title = 'Student ID Card #' . $s['id'];
+    ob_start(); ?>
+    <div class="id-card">
+      <div class="id-top">
+        <img src="<?= e($settings['logo']) ?>" alt="" class="id-logo">
+        <div>
+          <div class="id-brand"><?= e($settings['name']) ?></div>
+          <div class="id-tag">OFFICIAL STUDENT CARD</div>
+        </div>
+      </div>
+      <div class="id-body">
+        <div class="id-name"><?= e($s['name']) ?></div>
+        <div class="id-course"><?= e($s['category']) ?> · <?= e($s['batch']) ?></div>
+        <div class="id-grid">
+          <div><span>Reg ID</span><strong>TCA-<?= e(str_pad((string) $s['id'], 4, '0', STR_PAD_LEFT)) ?></strong></div>
+          <div><span>Guardian</span><strong><?= e($s['fname']) ?></strong></div>
+          <div><span>Phone</span><strong><?= e($s['phone']) ?></strong></div>
+          <div><span>Enrolled</span><strong><?= e($s['enroll_date']) ?></strong></div>
+        </div>
+      </div>
+      <div class="id-foot"><?= e($settings['address']) ?> · <?= e($settings['mobile']) ?></div>
+    </div>
+    <?php $bodyHtml = ob_get_clean();
+} elseif ($doc === 'transcript' || $doc === 'certificate') {
+    if ($isStudent && $id !== $ownStudentId) {
+        http_response_code(403);
+        exit('Access denied.');
+    }
+    $stmt = $pdo->prepare('SELECT * FROM students WHERE id = ?');
+    $stmt->execute([$id]);
+    $s = $stmt->fetch();
+    if (!$s) exit('Student not found.');
+    $resStmt = $pdo->prepare('SELECT * FROM test_results WHERE student_id = ? ORDER BY res_date ASC');
+    $resStmt->execute([$id]);
+    $results = $resStmt->fetchAll();
+    $gotAll = 0.0;
+    $maxAll = 0.0;
+    foreach ($results as $r) {
+        $gotAll += (float) $r['score'] + (float) $r['speech_marks'];
+        $maxAll += (float) $r['total'] + (float) $r['total_speech_max'];
+    }
+    $pct = $maxAll > 0 ? round(($gotAll / $maxAll) * 100, 1) : 0;
+    [$grade, $remark] = grade_for_pct($pct);
+
+    if ($doc === 'certificate') {
+        $title = 'Certificate — ' . $s['name'];
+        ob_start(); ?>
+        <div class="cert-box">
+          <img src="<?= e($settings['logo']) ?>" alt="" class="cert-logo">
+          <div class="cert-kicker"><?= e($settings['name']) ?></div>
+          <h1 class="cert-title">Certificate of Completion</h1>
+          <p class="cert-lead">This certifies that</p>
+          <div class="cert-name"><?= e($s['name']) ?></div>
+          <p class="cert-text">S/D of <strong><?= e($s['fname']) ?></strong> (Reg #<?= e($s['id']) ?>) has successfully completed the course in <strong><?= e($s['category']) ?></strong> (<?= e($s['duration']) ?>)<?= $maxAll > 0 ? ' with Grade <strong>' . e($grade) . '</strong> (' . e($pct) . '%)' : '' ?>.</p>
+          <div class="sig-row">
+            <div>Date: <?= e(today_iso()) ?></div>
+            <div>Principal / Director</div>
+          </div>
+        </div>
+        <?php $bodyHtml = ob_get_clean();
+    } else {
+        $title = 'Academic Transcript — ' . $s['name'];
+        ob_start(); ?>
+        <div class="doc-box">
+          <div class="doc-header">
+            <img src="<?= e($settings['logo']) ?>" alt="" class="logo">
+            <div>
+              <h1><?= e($settings['name']) ?></h1>
+              <p><?= e($settings['tagline']) ?></p>
+            </div>
+            <div class="badge">TRANSCRIPT</div>
+          </div>
+          <div class="meta-grid">
+            <div><span>Student:</span> <strong><?= e($s['name']) ?></strong></div>
+            <div><span>Reg ID:</span> <strong>#<?= e($s['id']) ?></strong></div>
+            <div><span>Guardian:</span> <strong><?= e($s['fname']) ?></strong></div>
+            <div><span>Course:</span> <strong><?= e($s['category']) ?></strong></div>
+          </div>
+          <table class="tbl">
+            <thead><tr><th>Assessment</th><th>Date</th><th class="num">Written</th><th class="num">Speech</th><th class="num">Total</th></tr></thead>
+            <tbody>
+              <?php if (!$results): ?>
+                <tr><td colspan="5">No assessment scores recorded yet.</td></tr>
+              <?php else: foreach ($results as $r): ?>
+                <tr>
+                  <td><?= e($r['test_title']) ?></td>
+                  <td><?= e($r['res_date']) ?></td>
+                  <td class="num"><?= e($r['score']) ?>/<?= e($r['total']) ?></td>
+                  <td class="num"><?= e($r['speech_marks']) ?>/<?= e($r['total_speech_max']) ?></td>
+                  <td class="num"><strong><?= e((float)$r['score'] + (float)$r['speech_marks']) ?>/<?= e((float)$r['total'] + (float)$r['total_speech_max']) ?></strong></td>
+                </tr>
+              <?php endforeach; endif; ?>
+            </tbody>
+          </table>
+          <?php if ($maxAll > 0): ?>
+            <p style="text-align:right;margin-top:12px">Overall: <strong><?= e($pct) ?>% — Grade <?= e($grade) ?> (<?= e($remark) ?>)</strong></p>
+          <?php endif; ?>
+          <div class="sig-row"><div>Controller of Exams</div><div>Principal Signature</div></div>
+        </div>
+        <?php $bodyHtml = ob_get_clean();
+    }
+} elseif ($doc === 'paper') {
+    if ($isStudent) {
+        http_response_code(403);
+        exit('Access denied.');
+    }
+    require_perm('assessmentsRead');
+    $stmt = $pdo->prepare('SELECT * FROM tests WHERE id = ?');
+    $stmt->execute([$id]);
+    $t = $stmt->fetch();
+    if (!$t) exit('Test not found.');
+    $qs = json_decode((string) $t['questions_json'], true) ?: [];
+    $title = 'Exam Paper — ' . $t['title'];
+    ob_start(); ?>
+    <div class="doc-box">
+      <div class="doc-header">
+        <img src="<?= e($settings['logo']) ?>" alt="" class="logo">
+        <div>
+          <h1><?= e($settings['name']) ?></h1>
+          <p><?= e($t['title']) ?> · <?= e($t['category']) ?></p>
+        </div>
+        <div class="badge">EXAM PAPER</div>
+      </div>
+      <div class="meta-grid">
+        <div><span>Student Name:</span> _______________________</div>
+        <div><span>Reg ID:</span> _______________________</div>
+        <div><span>Date:</span> <?= e(today_iso()) ?></div>
+        <div><span>Total Questions:</span> <strong><?= e(count($qs)) ?></strong></div>
+      </div>
+      <?php foreach ($qs as $i => $q): ?>
+        <div style="margin:14px 0">
+          <strong><?= e($i + 1) ?>. <?= e($q['q']) ?> <span style="color:#64748b;font-weight:400">(<?= e($q['marks'] ?? 1) ?> marks)</span></strong>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:4px;margin-top:6px;padding-left:16px">
+            <?php foreach ($q['options'] as $oi => $opt): ?>
+              <div><?= e(['A', 'B', 'C', 'D'][$oi] ?? '-') ?>) <?= e($opt) ?></div>
+            <?php endforeach; ?>
+          </div>
+        </div>
+      <?php endforeach; ?>
+    </div>
+    <?php $bodyHtml = ob_get_clean();
+} elseif ($doc === 'salary') {
+    if ($isStudent) {
+        http_response_code(403);
+        exit('Access denied.');
+    }
+    require_perm('hrRead');
+    $stmt = $pdo->prepare('SELECT * FROM payroll_records WHERE id = ?');
+    $stmt->execute([$id]);
+    $r = $stmt->fetch();
+    if (!$r) exit('Salary slip not found.');
+    $title = 'Salary Slip ' . $r['slip_no'];
+    ob_start(); ?>
+    <div class="doc-box">
+      <div class="doc-header">
+        <img src="<?= e($settings['logo']) ?>" alt="" class="logo">
+        <div><h1><?= e($settings['name']) ?></h1><p><?= e($settings['address']) ?></p></div>
+        <div class="badge">SALARY SLIP</div>
+      </div>
+      <div class="meta-grid">
+        <div><span>Slip No:</span> <strong class="mono"><?= e($r['slip_no']) ?></strong></div>
+        <div><span>Pay Month:</span> <strong><?= e($r['pay_month']) ?></strong></div>
+        <div><span>Employee:</span> <strong><?= e($r['staff_name']) ?></strong></div>
+        <div><span>Designation:</span> <strong><?= e($r['designation']) ?></strong></div>
+        <div><span>Status:</span> <strong><?= e($r['status']) ?></strong></div>
+        <div><span>Paid Date:</span> <strong><?= e($r['paid_date'] ?? 'Pending') ?></strong></div>
+      </div>
+      <table class="tbl">
+        <tbody>
+          <tr><td>Base Salary</td><td class="num"><?= e(fmt_rs($r['base_salary'])) ?></td></tr>
+          <tr><td>Bonus</td><td class="num"><?= e(fmt_rs($r['bonus'])) ?></td></tr>
+          <tr><td>Deductions</td><td class="num">-<?= e(fmt_rs($r['deductions'])) ?></td></tr>
+          <tr><td>Absent Days</td><td class="num"><?= e($r['absent_days']) ?> day(s)</td></tr>
+          <tr><td><strong>Net Salary</strong></td><td class="num"><strong><?= e(fmt_rs($r['net_salary'])) ?></strong></td></tr>
+        </tbody>
+      </table>
+      <?php if ($r['note']): ?><p style="margin-top:10px"><em>Note: <?= e($r['note']) ?></em></p><?php endif; ?>
+      <div class="sig-row"><div>Employee Signature</div><div>Director Approval</div></div>
+    </div>
+    <?php $bodyHtml = ob_get_clean();
+} elseif ($doc === 'honorroll') {
+    if ($isStudent) {
+        http_response_code(403);
+        exit('Access denied.');
+    }
+    require_perm('reportsRead');
+    $rows = $pdo->query('
+        SELECT s.id, s.name, s.category,
+               SUM(r.score + r.speech_marks) AS got_marks,
+               SUM(r.total + r.total_speech_max) AS max_marks
+        FROM test_results r
+        JOIN students s ON s.id = r.student_id
+        GROUP BY s.id, s.name, s.category
+        HAVING SUM(r.total + r.total_speech_max) > 0
+        ORDER BY (SUM(r.score + r.speech_marks) / SUM(r.total + r.total_speech_max)) DESC
+        LIMIT 20
+    ')->fetchAll();
+    $title = 'Honor Roll Merit List';
+    ob_start(); ?>
+    <div class="doc-box">
+      <div class="doc-header">
+        <img src="<?= e($settings['logo']) ?>" alt="" class="logo">
+        <div><h1><?= e($settings['name']) ?></h1><p>Top Academic Performers · Generated <?= e(today_iso()) ?></p></div>
+        <div class="badge">HONOR ROLL</div>
+      </div>
+      <table class="tbl">
+        <thead><tr><th>Rank</th><th>Student</th><th>Course</th><th class="num">Percentage</th><th>Grade</th></tr></thead>
+        <tbody>
+          <?php foreach ($rows as $i => $r):
+            $pct = round(((float) $r['got_marks'] / max(1.0, (float) $r['max_marks'])) * 100, 1);
+            [$gr] = grade_for_pct($pct);
+          ?>
+            <tr>
+              <td>#<?= e($i + 1) ?></td>
+              <td><strong><?= e($r['name']) ?></strong></td>
+              <td><?= e($r['category']) ?></td>
+              <td class="num"><strong><?= e($pct) ?>%</strong></td>
+              <td><?= e($gr) ?></td>
+            </tr>
+          <?php endforeach; ?>
+        </tbody>
+      </table>
+      <div class="sig-row"><div>Academic Coordinator</div><div>Principal</div></div>
+    </div>
+    <?php $bodyHtml = ob_get_clean();
+} elseif ($doc === 'notice') {
+    $stmt = $pdo->prepare('SELECT * FROM notices WHERE id = ?');
+    $stmt->execute([$id]);
+    $n = $stmt->fetch();
+    if (!$n) exit('Notice not found.');
+    if ($isStudent && !in_array($n['audience'], ['Everyone', 'Students'], true)) {
+        $stCourse = $pdo->prepare('SELECT category FROM students WHERE id = ?');
+        $stCourse->execute([$ownStudentId]);
+        if ($n['audience'] !== 'Course' || $n['target_course'] !== (string) $stCourse->fetchColumn()) {
+            http_response_code(403);
+            exit('Access denied.');
+        }
+    }
+    $title = 'Notice — ' . $n['title'];
+    ob_start(); ?>
+    <div class="doc-box">
+      <div class="doc-header">
+        <img src="<?= e($settings['logo']) ?>" alt="" class="logo">
+        <div><h1><?= e($settings['name']) ?></h1><p><?= e($settings['address']) ?></p></div>
+        <div class="badge">NOTICE</div>
+      </div>
+      <h2><?= e($n['title']) ?></h2>
+      <p style="color:#64748b;font-size:13px">Date: <?= e($n['notice_date']) ?> · Audience: <?= e($n['audience']) ?> · Priority: <?= e($n['priority']) ?></p>
+      <div style="margin-top:16px;white-space:pre-line;line-height:1.7"><?= e($n['body']) ?></div>
+      <div class="sig-row"><div>Issued by: <?= e($n['author']) ?></div><div>Office Stamp</div></div>
+    </div>
+    <?php $bodyHtml = ob_get_clean();
+} else {
+    http_response_code(400);
+    exit('Unknown printable document.');
+}
+?>
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title><?= e($title) ?></title>
+  <style>
+    body{font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:#f1f5f9;color:#0f172a;margin:0;padding:24px}
+    .toolbar{max-width:760px;margin:0 auto 14px;display:flex;justify-content:space-between;align-items:center}
+    .btn{background:#0b3b60;color:#fff;border:0;padding:9px 18px;border-radius:8px;font-weight:600;cursor:pointer;text-decoration:none;font-size:13px}
+    .btn-ghost{background:#fff;color:#0f172a;border:1px solid #cbd5e1}
+    .doc-box{max-width:760px;margin:0 auto;background:#fff;padding:34px;border-radius:10px;border:1px solid #e2e8f0}
+    .doc-header{display:flex;align-items:center;gap:14px;border-bottom:2px solid #0b3b60;padding-bottom:14px;margin-bottom:20px}
+    .logo{width:54px;height:54px;object-fit:contain}
+    .doc-header h1{margin:0;font-size:20px;color:#0b3b60}
+    .doc-header p{margin:3px 0 0;font-size:12px;color:#64748b}
+    .badge{margin-left:auto;background:#fdf8eb;color:#9a7112;border:1px solid #e9c96c;padding:6px 12px;border-radius:6px;font-size:11px;font-weight:800;letter-spacing:.08em}
+    .meta-grid{display:grid;grid-template-columns:1fr 1fr;gap:8px 16px;font-size:13px;margin-bottom:18px;background:#f8fafc;padding:12px 14px;border-radius:8px}
+    .meta-grid span{color:#64748b}
+    .tbl{width:100%;border-collapse:collapse;font-size:13px;margin-top:10px}
+    .tbl th,.tbl td{padding:9px 10px;border-bottom:1px solid #e2e8f0;text-align:left}
+    .tbl th{background:#f8fafc;font-size:11px;text-transform:uppercase;color:#475569}
+    .num{text-align:right;font-variant-numeric:tabular-nums}
+    .mono{font-family:ui-monospace,SFMono-Regular,Consolas,monospace}
+    .sig-row{display:flex;justify-content:space-between;margin-top:46px;padding-top:8px;font-size:12px;color:#475569}
+    .sig-row > div{border-top:1px solid #94a3b8;padding-top:6px;min-width:170px;text-align:center}
+    .id-card{width:370px;margin:20px auto;background:#fff;border-radius:14px;overflow:hidden;border:2px solid #0b3b60}
+    .id-top{background:#0b3b60;color:#fff;padding:14px 16px;display:flex;align-items:center;gap:12px}
+    .id-logo{width:46px;height:46px;background:#fff;border-radius:8px;padding:3px;object-fit:contain}
+    .id-brand{font-weight:800;font-size:15px}
+    .id-tag{font-size:10px;color:#dfb13f;letter-spacing:.1em;margin-top:2px}
+    .id-body{padding:18px 16px}
+    .id-name{font-size:20px;font-weight:800;color:#082740}
+    .id-course{font-size:12px;color:#c8961e;font-weight:700;margin-bottom:12px}
+    .id-grid{display:grid;grid-template-columns:1fr 1fr;gap:8px;font-size:12px}
+    .id-grid span{display:block;font-size:10px;color:#64748b;text-transform:uppercase}
+    .id-foot{background:#f8fafc;border-top:1px solid #e2e8f0;padding:8px 16px;font-size:11px;color:#475569;text-align:center}
+    .cert-box{max-width:780px;margin:10px auto;background:#fff;padding:48px;border:10px double #c8961e;text-align:center}
+    .cert-logo{width:76px;height:76px;object-fit:contain;margin-bottom:8px}
+    .cert-kicker{font-size:14px;font-weight:700;letter-spacing:.12em;color:#0b3b60;text-transform:uppercase}
+    .cert-title{font-size:34px;color:#082740;margin:10px 0 6px;font-family:Georgia,serif}
+    .cert-lead{color:#64748b;margin:8px 0}
+    .cert-name{font-size:28px;font-weight:800;color:#c8961e;border-bottom:2px solid #0b3b60;display:inline-block;padding:4px 28px;margin-bottom:14px}
+    .cert-text{font-size:15px;line-height:1.8;max-width:560px;margin:0 auto}
+    @media print { body{background:#fff;padding:0} .toolbar{display:none} .doc-box,.cert-box{border-radius:0} }
+  </style>
+</head>
+<body>
+  <div class="toolbar">
+    <a href="javascript:window.close()" class="btn btn-ghost">Close</a>
+    <button type="button" onclick="window.print()" class="btn">Print / Save PDF</button>
+  </div>
+  <?= $bodyHtml ?>
+</body>
+</html>

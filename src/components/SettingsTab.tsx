@@ -717,6 +717,25 @@ export const SettingsTab: React.FC<{
               Reset to Sample Data
             </button>
           </div>
+
+          <div className="lg:col-span-2 bg-navy-950 text-white rounded-xl p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4 border border-navy-800">
+            <div className="space-y-1.5 max-w-2xl">
+              <div className="flex items-center gap-2">
+                <Database size={18} className="text-gold-400 shrink-0" />
+                <h3 className="text-base font-bold text-white">Standalone PHP 8+ Edition (XAMPP / cPanel / MySQL)</h3>
+              </div>
+              <p className="text-xs text-slate-300 leading-relaxed">
+                Download the complete PHP 8+ portal with every academy module, printable sheets, Student Portal, and built-in security. Runs immediately with zero-setup SQLite (<span className="font-mono text-gold-300">php -S localhost:8000</span> or XAMPP <span className="font-mono text-gold-300">htdocs</span>), or switch to MySQL/MariaDB using the included <span className="font-mono text-gold-300">schema.mysql.sql</span> and <span className="font-mono text-gold-300">.env.example</span>.
+              </p>
+            </div>
+            <a
+              href="/the-charagh-academy-php.zip"
+              download="the-charagh-academy-php.zip"
+              className="inline-flex items-center justify-center gap-2 px-5 py-2.5 text-xs font-bold text-navy-950 bg-gold-400 hover:bg-gold-300 rounded-lg shrink-0 transition-colors"
+            >
+              <Download size={14} /> Download PHP Edition (.zip)
+            </a>
+          </div>
         </div>
       )}
 

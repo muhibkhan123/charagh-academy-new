@@ -1,0 +1,369 @@
+<?php
+declare(strict_types=1);
+
+require_once __DIR__ . '/config.php';
+
+function ensure_schema(): void
+{
+    $pdo = db();
+    $driver = $pdo->getAttribute(PDO::ATTR_DRIVER_NAME);
+    $autoInc = $driver === 'mysql' ? 'INT AUTO_INCREMENT PRIMARY KEY' : 'INTEGER PRIMARY KEY AUTOINCREMENT';
+
+    $queries = [
+        "CREATE TABLE IF NOT EXISTS settings (
+            setting_key VARCHAR(64) PRIMARY KEY,
+            setting_value TEXT NOT NULL
+        )",
+        "CREATE TABLE IF NOT EXISTS courses (
+            id {$autoInc},
+            name VARCHAR(150) NOT NULL UNIQUE,
+            default_fee DECIMAL(12,2) NOT NULL DEFAULT 15000,
+            duration VARCHAR(60) NOT NULL DEFAULT '3 Months',
+            schedule VARCHAR(120) NOT NULL DEFAULT 'Mon-Fri · 9:00 AM',
+            instructor VARCHAR(120) DEFAULT '',
+            description TEXT DEFAULT ''
+        )",
+        "CREATE TABLE IF NOT EXISTS users (
+            id {$autoInc},
+            username VARCHAR(80) NOT NULL UNIQUE,
+            password_hash VARCHAR(255) NOT NULL,
+            role VARCHAR(20) NOT NULL DEFAULT 'teacher',
+            name VARCHAR(120) NOT NULL,
+            email VARCHAR(160) DEFAULT '',
+            phone VARCHAR(40) DEFAULT '',
+            category VARCHAR(150) DEFAULT NULL,
+            student_id INT DEFAULT NULL,
+            active INT NOT NULL DEFAULT 1,
+            permissions_json TEXT DEFAULT NULL
+        )",
+        "CREATE TABLE IF NOT EXISTS students (
+            id {$autoInc},
+            name VARCHAR(120) NOT NULL,
+            fname VARCHAR(120) NOT NULL DEFAULT 'Guardian',
+            phone VARCHAR(40) DEFAULT '',
+            guardian_phone VARCHAR(40) DEFAULT '',
+            cnic VARCHAR(40) DEFAULT '',
+            address TEXT DEFAULT '',
+            gender VARCHAR(16) NOT NULL DEFAULT 'Male',
+            category VARCHAR(150) NOT NULL,
+            duration VARCHAR(60) NOT NULL DEFAULT '3 Months',
+            batch VARCHAR(30) NOT NULL DEFAULT 'Morning',
+            total_fee DECIMAL(12,2) NOT NULL DEFAULT 0,
+            discount DECIMAL(12,2) NOT NULL DEFAULT 0,
+            paid DECIMAL(12,2) NOT NULL DEFAULT 0,
+            enroll_date VARCHAR(20) NOT NULL,
+            status VARCHAR(30) NOT NULL DEFAULT 'Active',
+            notes TEXT DEFAULT ''
+        )",
+        "CREATE TABLE IF NOT EXISTS inquiries (
+            id {$autoInc},
+            name VARCHAR(120) NOT NULL,
+            phone VARCHAR(40) NOT NULL,
+            email VARCHAR(160) DEFAULT '',
+            course VARCHAR(150) NOT NULL,
+            source VARCHAR(50) NOT NULL DEFAULT 'Walk-in',
+            status VARCHAR(40) NOT NULL DEFAULT 'New',
+            follow_up_date VARCHAR(20) NOT NULL,
+            created_date VARCHAR(20) NOT NULL,
+            notes TEXT DEFAULT '',
+            assigned_to VARCHAR(120) DEFAULT '',
+            converted_student_id INT DEFAULT NULL
+        )",
+        "CREATE TABLE IF NOT EXISTS fee_payments (
+            id {$autoInc},
+            receipt_no VARCHAR(50) NOT NULL,
+            student_id INT NOT NULL,
+            student_name VARCHAR(120) NOT NULL,
+            course VARCHAR(150) NOT NULL,
+            amount DECIMAL(12,2) NOT NULL,
+            method VARCHAR(40) NOT NULL DEFAULT 'Cash',
+            pay_date VARCHAR(20) NOT NULL,
+            note TEXT DEFAULT '',
+            received_by VARCHAR(120) NOT NULL,
+            arrears_after DECIMAL(12,2) NOT NULL DEFAULT 0
+        )",
+        "CREATE TABLE IF NOT EXISTS installments (
+            id {$autoInc},
+            student_id INT NOT NULL,
+            label VARCHAR(120) NOT NULL,
+            amount DECIMAL(12,2) NOT NULL,
+            due_date VARCHAR(20) NOT NULL,
+            status VARCHAR(20) NOT NULL DEFAULT 'Pending',
+            paid_date VARCHAR(20) DEFAULT NULL,
+            receipt_no VARCHAR(50) DEFAULT NULL
+        )",
+        "CREATE TABLE IF NOT EXISTS attendance (
+            id VARCHAR(64) PRIMARY KEY,
+            att_date VARCHAR(20) NOT NULL,
+            student_id INT NOT NULL,
+            course VARCHAR(150) NOT NULL,
+            status VARCHAR(20) NOT NULL,
+            note TEXT DEFAULT '',
+            marked_by VARCHAR(120) NOT NULL
+        )",
+        "CREATE TABLE IF NOT EXISTS timetable (
+            id {$autoInc},
+            course VARCHAR(150) NOT NULL,
+            batch VARCHAR(30) NOT NULL DEFAULT 'Morning',
+            days_json TEXT NOT NULL,
+            start_time VARCHAR(10) NOT NULL,
+            end_time VARCHAR(10) NOT NULL,
+            room VARCHAR(60) NOT NULL,
+            instructor VARCHAR(120) NOT NULL,
+            topic VARCHAR(160) DEFAULT ''
+        )",
+        "CREATE TABLE IF NOT EXISTS assignments (
+            id {$autoInc},
+            title VARCHAR(200) NOT NULL,
+            course VARCHAR(150) NOT NULL,
+            due_date VARCHAR(20) NOT NULL,
+            max_marks INT NOT NULL DEFAULT 20,
+            instructions TEXT NOT NULL,
+            created_by VARCHAR(120) NOT NULL,
+            created_date VARCHAR(20) NOT NULL,
+            attachment_url TEXT DEFAULT ''
+        )",
+        "CREATE TABLE IF NOT EXISTS submissions (
+            id {$autoInc},
+            assignment_id INT NOT NULL,
+            student_id INT NOT NULL,
+            submitted_date VARCHAR(20) NOT NULL,
+            content TEXT NOT NULL,
+            link_url TEXT DEFAULT '',
+            marks INT DEFAULT NULL,
+            feedback TEXT DEFAULT '',
+            graded_by VARCHAR(120) DEFAULT '',
+            status VARCHAR(20) NOT NULL DEFAULT 'Submitted'
+        )",
+        "CREATE TABLE IF NOT EXISTS study_materials (
+            id {$autoInc},
+            title VARCHAR(200) NOT NULL,
+            course VARCHAR(150) NOT NULL,
+            mat_type VARCHAR(30) NOT NULL DEFAULT 'Notes',
+            description TEXT DEFAULT '',
+            url TEXT DEFAULT '',
+            uploaded_by VARCHAR(120) NOT NULL,
+            mat_date VARCHAR(20) NOT NULL
+        )",
+        "CREATE TABLE IF NOT EXISTS staff_profiles (
+            id {$autoInc},
+            name VARCHAR(120) NOT NULL,
+            designation VARCHAR(120) NOT NULL,
+            department VARCHAR(150) NOT NULL,
+            phone VARCHAR(40) NOT NULL,
+            cnic VARCHAR(40) DEFAULT '',
+            joining_date VARCHAR(20) NOT NULL,
+            monthly_salary DECIMAL(12,2) NOT NULL DEFAULT 0,
+            bank_details VARCHAR(200) DEFAULT '',
+            active INT NOT NULL DEFAULT 1
+        )",
+        "CREATE TABLE IF NOT EXISTS payroll_records (
+            id {$autoInc},
+            slip_no VARCHAR(50) NOT NULL,
+            staff_id INT NOT NULL,
+            staff_name VARCHAR(120) NOT NULL,
+            designation VARCHAR(120) NOT NULL,
+            pay_month VARCHAR(10) NOT NULL,
+            base_salary DECIMAL(12,2) NOT NULL,
+            bonus DECIMAL(12,2) NOT NULL DEFAULT 0,
+            deductions DECIMAL(12,2) NOT NULL DEFAULT 0,
+            absent_days INT NOT NULL DEFAULT 0,
+            net_salary DECIMAL(12,2) NOT NULL,
+            status VARCHAR(20) NOT NULL DEFAULT 'Pending',
+            paid_date VARCHAR(20) DEFAULT NULL,
+            method VARCHAR(40) DEFAULT NULL,
+            note TEXT DEFAULT ''
+        )",
+        "CREATE TABLE IF NOT EXISTS recurring_expenses (
+            id {$autoInc},
+            title VARCHAR(160) NOT NULL,
+            category VARCHAR(80) NOT NULL,
+            amount DECIMAL(12,2) NOT NULL,
+            day_of_month INT NOT NULL DEFAULT 1,
+            last_posted_month VARCHAR(10) DEFAULT NULL
+        )",
+        "CREATE TABLE IF NOT EXISTS mcq_bank (
+            id {$autoInc},
+            subject VARCHAR(150) NOT NULL,
+            question TEXT NOT NULL,
+            options_json TEXT NOT NULL,
+            correct_idx INT NOT NULL DEFAULT 0
+        )",
+        "CREATE TABLE IF NOT EXISTS tests (
+            id {$autoInc},
+            title VARCHAR(200) NOT NULL,
+            category VARCHAR(150) NOT NULL,
+            start_date VARCHAR(20) NOT NULL,
+            start_time VARCHAR(10) NOT NULL DEFAULT '09:00',
+            end_date VARCHAR(20) NOT NULL,
+            end_time VARCHAR(10) NOT NULL DEFAULT '23:59',
+            time_per_question INT NOT NULL DEFAULT 60,
+            is_published INT NOT NULL DEFAULT 1,
+            enforce_window INT NOT NULL DEFAULT 0,
+            shuffle_questions INT NOT NULL DEFAULT 1,
+            speech_max_marks INT NOT NULL DEFAULT 10,
+            questions_json TEXT NOT NULL
+        )",
+        "CREATE TABLE IF NOT EXISTS test_results (
+            id {$autoInc},
+            test_id INT NOT NULL,
+            test_title VARCHAR(200) NOT NULL,
+            student_id INT NOT NULL,
+            score DECIMAL(8,2) NOT NULL DEFAULT 0,
+            total DECIMAL(8,2) NOT NULL DEFAULT 0,
+            speech_marks DECIMAL(8,2) NOT NULL DEFAULT 0,
+            total_speech_max DECIMAL(8,2) NOT NULL DEFAULT 0,
+            speech_category VARCHAR(120) DEFAULT '',
+            speech_description TEXT DEFAULT '',
+            res_date VARCHAR(20) NOT NULL,
+            answers_json TEXT DEFAULT NULL
+        )",
+        "CREATE TABLE IF NOT EXISTS transactions (
+            id {$autoInc},
+            tx_type VARCHAR(20) NOT NULL,
+            amount DECIMAL(12,2) NOT NULL,
+            category VARCHAR(80) NOT NULL,
+            description TEXT NOT NULL,
+            tx_date VARCHAR(20) NOT NULL,
+            reference_receipt VARCHAR(60) DEFAULT ''
+        )",
+        "CREATE TABLE IF NOT EXISTS notices (
+            id {$autoInc},
+            title VARCHAR(200) NOT NULL,
+            body TEXT NOT NULL,
+            audience VARCHAR(30) NOT NULL DEFAULT 'Everyone',
+            target_course VARCHAR(150) DEFAULT '',
+            priority VARCHAR(20) NOT NULL DEFAULT 'Normal',
+            pinned INT NOT NULL DEFAULT 0,
+            notice_date VARCHAR(20) NOT NULL,
+            author VARCHAR(120) NOT NULL
+        )",
+        "CREATE TABLE IF NOT EXISTS audit_logs (
+            id {$autoInc},
+            action TEXT NOT NULL,
+            actor VARCHAR(100) NOT NULL,
+            log_time VARCHAR(40) NOT NULL,
+            log_type VARCHAR(20) NOT NULL DEFAULT 'info'
+        )",
+    ];
+
+    foreach ($queries as $sql) {
+        $pdo->exec($sql);
+    }
+
+    // Ensure baseline settings exist
+    $countSettings = (int) $pdo->query('SELECT COUNT(*) FROM settings')->fetchColumn();
+    if ($countSettings === 0) {
+        $ins = $pdo->prepare('INSERT INTO settings (setting_key, setting_value) VALUES (?, ?)');
+        $ins->execute(['name', 'The Charagh Academy']);
+        $ins->execute(['tagline', 'English Language & Computer Academy']);
+        $ins->execute(['address', 'Main Campus, Bannu']);
+        $ins->execute(['email', 'info@charaghacademy.edu.pk']);
+        $ins->execute(['mobile', '0300-0000000']);
+        $ins->execute(['logo', 'assets/logo.png']);
+    }
+}
+
+function has_admin_account(): bool
+{
+    return (int) db()->query("SELECT COUNT(*) FROM users WHERE role = 'super_admin'")->fetchColumn() > 0;
+}
+
+function seed_sample_data(): void
+{
+    $pdo = db();
+    $today = today_iso();
+
+    if ((int) $pdo->query('SELECT COUNT(*) FROM courses')->fetchColumn() === 0) {
+        $stmt = $pdo->prepare('INSERT INTO courses (name, default_fee, duration, schedule, instructor, description) VALUES (?, ?, ?, ?, ?, ?)');
+        $stmt->execute(['Computer Science', 18000, '3 Months', 'Mon–Fri · 9:00 AM', 'Sir Kamran', 'Office automation, web basics, and IT fundamentals.']);
+        $stmt->execute(['English Language', 12000, '3 Months', 'Mon–Fri · 11:00 AM', 'Ms. Sana', 'Spoken fluency, grammar, and presentation skills.']);
+        $stmt->execute(['Graphic Design', 22000, '4 Months', 'Mon–Thu · 2:00 PM', 'Sir Bilal', 'Photoshop, Illustrator, and brand identity design.']);
+    }
+
+    if ((int) $pdo->query('SELECT COUNT(*) FROM students')->fetchColumn() === 0) {
+        $sStmt = $pdo->prepare('INSERT INTO students (name, fname, phone, gender, category, duration, batch, total_fee, discount, paid, enroll_date, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
+        $sStmt->execute(['Ali Raza', 'Muhammad Raza', '0301-1122334', 'Male', 'Computer Science', '3 Months', 'Morning', 18000, 2000, 10000, $today, 'Active']);
+        $id1 = (int) $pdo->lastInsertId();
+        $sStmt->execute(['Ayesha Khan', 'Tariq Khan', '0302-4455667', 'Female', 'English Language', '3 Months', 'Morning', 12000, 0, 12000, $today, 'Active']);
+        $id2 = (int) $pdo->lastInsertId();
+        $sStmt->execute(['Hamza Malik', 'Farooq Malik', '0303-7788990', 'Male', 'Graphic Design', '4 Months', 'Afternoon', 22000, 1000, 9000, $today, 'Active']);
+        $id3 = (int) $pdo->lastInsertId();
+
+        // Fee receipts & income
+        $fp = $pdo->prepare('INSERT INTO fee_payments (receipt_no, student_id, student_name, course, amount, method, pay_date, note, received_by, arrears_after) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
+        $fp->execute(['REC-10001', $id1, 'Ali Raza', 'Computer Science', 10000, 'Cash', $today, 'Admission deposit', 'Administrator', 6000]);
+        $fp->execute(['REC-10002', $id2, 'Ayesha Khan', 'English Language', 12000, 'Bank Transfer', $today, 'Full course fee', 'Administrator', 0]);
+        $fp->execute(['REC-10003', $id3, 'Hamza Malik', 'Graphic Design', 9000, 'JazzCash', $today, 'First installment', 'Administrator', 12000]);
+
+        $tx = $pdo->prepare('INSERT INTO transactions (tx_type, amount, category, description, tx_date, reference_receipt) VALUES (?, ?, ?, ?, ?, ?)');
+        $tx->execute(['income', 10000, 'Student Fees', "Fee payment from Ali Raza (Reg #{$id1})", $today, 'REC-10001']);
+        $tx->execute(['income', 12000, 'Student Fees', "Fee payment from Ayesha Khan (Reg #{$id2})", $today, 'REC-10002']);
+        $tx->execute(['income', 9000, 'Student Fees', "Fee payment from Hamza Malik (Reg #{$id3})", $today, 'REC-10003']);
+        $tx->execute(['expense', 15000, 'Building Rent', 'Campus monthly rent', $today, '']);
+
+        // Installments
+        $inst = $pdo->prepare('INSERT INTO installments (student_id, label, amount, due_date, status) VALUES (?, ?, ?, ?, ?)');
+        $inst->execute([$id1, 'Second Installment', 6000, date('Y-m-d', strtotime('+15 days')), 'Pending']);
+        $inst->execute([$id3, 'Second Installment', 6000, date('Y-m-d', strtotime('-3 days')), 'Pending']);
+        $inst->execute([$id3, 'Final Installment', 6000, date('Y-m-d', strtotime('+30 days')), 'Pending']);
+
+        // Sample student portal login account created with a random temporary password if none
+        $uStmt = $pdo->prepare('INSERT OR IGNORE INTO users (username, password_hash, role, name, phone, student_id, active) VALUES (?, ?, ?, ?, ?, ?, 1)');
+        if (db()->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql') {
+            $uStmt = $pdo->prepare('INSERT IGNORE INTO users (username, password_hash, role, name, phone, student_id, active) VALUES (?, ?, ?, ?, ?, ?, 1)');
+        }
+        $tempPass = bin2hex(random_bytes(8));
+        $uStmt->execute(["std_{$id1}", password_hash($tempPass, PASSWORD_DEFAULT), 'student', 'Ali Raza', '0301-1122334', $id1]);
+    }
+
+    if ((int) $pdo->query('SELECT COUNT(*) FROM inquiries')->fetchColumn() === 0) {
+        $inq = $pdo->prepare('INSERT INTO inquiries (name, phone, email, course, source, status, follow_up_date, created_date, notes, assigned_to) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
+        $inq->execute(['Zainab Noor', '0311-2233445', 'zainab@example.com', 'English Language', 'WhatsApp', 'Follow-up', $today, $today, 'Asked about morning spoken batch.', 'Front Desk']);
+        $inq->execute(['Usman Tariq', '0312-9988776', '', 'Computer Science', 'Walk-in', 'Trial Class', date('Y-m-d', strtotime('+2 days')), $today, 'Scheduled free demo class.', 'Front Desk']);
+    }
+
+    if ((int) $pdo->query('SELECT COUNT(*) FROM timetable')->fetchColumn() === 0) {
+        $tt = $pdo->prepare('INSERT INTO timetable (course, batch, days_json, start_time, end_time, room, instructor, topic) VALUES (?, ?, ?, ?, ?, ?, ?, ?)');
+        $tt->execute(['Computer Science', 'Morning', json_encode(['Mon', 'Wed', 'Fri']), '09:00', '10:30', 'Lab 1', 'Sir Kamran', 'Office & Web Basics']);
+        $tt->execute(['English Language', 'Morning', json_encode(['Tue', 'Thu', 'Sat']), '11:00', '12:30', 'Room A', 'Ms. Sana', 'Spoken English Practice']);
+        $tt->execute(['Graphic Design', 'Afternoon', json_encode(['Mon', 'Tue', 'Thu']), '14:00', '15:30', 'Design Studio', 'Sir Bilal', 'Photoshop & Branding']);
+    }
+
+    if ((int) $pdo->query('SELECT COUNT(*) FROM staff_profiles')->fetchColumn() === 0) {
+        $st = $pdo->prepare('INSERT INTO staff_profiles (name, designation, department, phone, joining_date, monthly_salary, active) VALUES (?, ?, ?, ?, ?, ?, 1)');
+        $st->execute(['Sir Kamran', 'Senior Instructor', 'Computer Science', '0300-5551111', $today, 45000]);
+        $st->execute(['Ms. Sana', 'English Faculty', 'English Language', '0300-5552222', $today, 38000]);
+    }
+
+    if ((int) $pdo->query('SELECT COUNT(*) FROM recurring_expenses')->fetchColumn() === 0) {
+        $rec = $pdo->prepare('INSERT INTO recurring_expenses (title, category, amount, day_of_month) VALUES (?, ?, ?, ?)');
+        $rec->execute(['Campus Building Rent', 'Building Rent', 25000, 1]);
+        $rec->execute(['Fiber Internet Bill', 'Internet Bill', 4500, 5]);
+    }
+
+    if ((int) $pdo->query('SELECT COUNT(*) FROM notices')->fetchColumn() === 0) {
+        $nt = $pdo->prepare('INSERT INTO notices (title, body, audience, priority, pinned, notice_date, author) VALUES (?, ?, ?, ?, ?, ?, ?)');
+        $nt->execute(['Welcome to the New Term', 'Classes run Monday through Saturday. Please arrive 10 minutes early and carry your student ID card.', 'Everyone', 'Important', 1, $today, 'Administration']);
+    }
+
+    if ((int) $pdo->query('SELECT COUNT(*) FROM assignments')->fetchColumn() === 0) {
+        $as = $pdo->prepare('INSERT INTO assignments (title, course, due_date, max_marks, instructions, created_by, created_date) VALUES (?, ?, ?, ?, ?, ?, ?)');
+        $as->execute(['Week 1 Lab: Resume Formatting', 'Computer Science', date('Y-m-d', strtotime('+7 days')), 20, 'Design a clean one-page resume using consistent typography and margins.', 'Sir Kamran', $today]);
+        $sm = $pdo->prepare('INSERT INTO study_materials (title, course, mat_type, description, url, uploaded_by, mat_date) VALUES (?, ?, ?, ?, ?, ?, ?)');
+        $sm->execute(['Tenses Quick Reference Sheet', 'English Language', 'Notes', 'Summary of all 12 English tenses with daily speaking examples.', '', 'Ms. Sana', $today]);
+    }
+
+    if ((int) $pdo->query('SELECT COUNT(*) FROM mcq_bank')->fetchColumn() === 0) {
+        $mq = $pdo->prepare('INSERT INTO mcq_bank (subject, question, options_json, correct_idx) VALUES (?, ?, ?, ?)');
+        $mq->execute(['Computer Science', 'Which shortcut copies selected text on Windows?', json_encode(['Ctrl + X', 'Ctrl + C', 'Ctrl + V', 'Ctrl + Z']), 1]);
+        $mq->execute(['Computer Science', 'What does CPU stand for?', json_encode(['Central Process Unit', 'Central Processing Unit', 'Computer Personal Unit', 'Control Program Utility']), 1]);
+        $mq->execute(['English Language', 'Choose the correct past tense of "go".', json_encode(['goed', 'gone', 'went', 'going']), 2]);
+        $tQs = [
+            ['q' => 'Which shortcut copies selected text on Windows?', 'options' => ['Ctrl + X', 'Ctrl + C', 'Ctrl + V', 'Ctrl + Z'], 'correct' => 1, 'marks' => 5],
+            ['q' => 'What does CPU stand for?', 'options' => ['Central Process Unit', 'Central Processing Unit', 'Computer Personal Unit', 'Control Program Utility'], 'correct' => 1, 'marks' => 5],
+        ];
+        $ts = $pdo->prepare('INSERT INTO tests (title, category, start_date, end_date, time_per_question, is_published, enforce_window, shuffle_questions, speech_max_marks, questions_json) VALUES (?, ?, ?, ?, 60, 1, 0, 1, 10, ?)');
+        $ts->execute(['Computer Fundamentals Quiz 1', 'Computer Science', $today, date('Y-m-d', strtotime('+30 days')), json_encode($tQs)]);
+    }
+}
