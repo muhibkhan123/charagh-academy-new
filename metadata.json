@@ -1,0 +1,6 @@
+{
+  "name": "The Charagh Academy Portal",
+  "description": "Offline-ready Academy Management Portal for student directory, attendance tracking, fee collection, receipts, income & expenses ledger, MCQ bank, assessments, speech grading, rankings, certificates, and reports.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
