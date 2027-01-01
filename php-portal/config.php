@@ -501,31 +501,302 @@ function csv_cell(mixed $val): string
     return $s;
 }
 
-function default_teacher_permissions(): array
+function rbac_permission_catalog(): array
 {
     return [
-        'viewRevenue' => false,
-        'studentsRead' => true,
-        'studentsWrite' => true,
-        'studentsDelete' => false,
-        'inquiriesRead' => true,
-        'inquiriesWrite' => false,
-        'attendanceRead' => true,
-        'attendanceWrite' => true,
-        'timetableRead' => true,
-        'timetableWrite' => false,
-        'feesRead' => false,
-        'feesWrite' => false,
-        'hrRead' => false,
-        'hrWrite' => false,
-        'assessmentsRead' => true,
-        'assessmentsWrite' => true,
-        'assignmentsRead' => true,
-        'assignmentsWrite' => true,
-        'noticesRead' => true,
-        'noticesWrite' => true,
-        'reportsRead' => true,
+        'Admissions & Students' => [
+            'inquiriesRead' => 'View Admissions / Inquiries',
+            'inquiriesWrite' => 'Add, Edit & Convert Inquiries',
+            'studentsRead' => 'View Students Directory & 360°',
+            'studentsWrite' => 'Enroll, Edit & Promote Students',
+            'studentsDelete' => 'Delete Student Records',
+            'batchesRead' => 'View Batches & Capacity',
+            'batchesWrite' => 'Create, Edit & Rollover Batches',
+            'guardianLogRead' => 'View Guardian Call Logs',
+            'guardianLogWrite' => 'Log Guardian Calls & Follow-Ups',
+        ],
+        'Attendance & Campus Ops' => [
+            'attendanceRead' => 'View Attendance & Leaves',
+            'attendanceWrite' => 'Mark Attendance & Approve Leaves',
+            'gatePassesRead' => 'View Gate Passes',
+            'gatePassesWrite' => 'Issue & Close Gate Passes',
+            'transportRead' => 'View Transport Routes',
+            'transportWrite' => 'Manage Routes & Allocations',
+        ],
+        'Timetable & Academics' => [
+            'timetableRead' => 'View Class Timetable',
+            'timetableWrite' => 'Create & Edit Timetable Slots',
+            'assignmentsRead' => 'View Assignments & Materials',
+            'assignmentsWrite' => 'Post & Grade Assignments',
+            'syllabusRead' => 'View Syllabus Plan',
+            'syllabusWrite' => 'Manage Syllabus Units',
+        ],
+        'Assessments, Exams & Alumni' => [
+            'assessmentsRead' => 'View Quizzes, MCQs & Results',
+            'assessmentsWrite' => 'Create Tests & Grade Speech',
+            'examsRead' => 'View Exam Date Sheet',
+            'examsWrite' => 'Schedule & Edit Exams',
+            'certificatesRead' => 'View Issued Certificates',
+            'certificatesWrite' => 'Issue & Revoke Certificates',
+            'alumniRead' => 'View Alumni Directory',
+            'alumniWrite' => 'Add & Update Alumni Records',
+        ],
+        'Fees, Store & Finances' => [
+            'feesRead' => 'View Fees & Installments',
+            'feesWrite' => 'Collect Fees & Void Receipts',
+            'scholarshipsRead' => 'View Scholarships',
+            'scholarshipsWrite' => 'Manage & Award Scholarships',
+            'remindersRead' => 'View Fee Defaulters Queue',
+            'remindersWrite' => 'Send Reminders & Log Promises',
+            'storeRead' => 'View Campus Store Stock',
+            'storeWrite' => 'Restock & Record Store Sales',
+            'viewRevenue' => 'View Finances, Ledger & Revenue',
+        ],
+        'HR & Payroll' => [
+            'hrRead' => 'View Staff Profiles & Payroll',
+            'hrWrite' => 'Manage Staff, Att. & Pay Salaries',
+        ],
+        'Support, Library & Assets' => [
+            'ticketsRead' => 'View Helpdesk Tickets',
+            'ticketsWrite' => 'Reply & Update Ticket Status',
+            'libraryRead' => 'View Library Catalog & Issues',
+            'libraryWrite' => 'Add Books & Issue/Return',
+            'assetsRead' => 'View Campus Assets & Labs',
+            'assetsWrite' => 'Add, Edit & Assign Assets',
+        ],
+        'Website, Kiosk & Notices' => [
+            'calendarRead' => 'View Academic Calendar',
+            'calendarWrite' => 'Add & Edit Calendar Events',
+            'noticesRead' => 'View Notice Board',
+            'noticesWrite' => 'Publish, Pin & Delete Notices',
+            'cmsRead' => 'View Website CMS & Inbox',
+            'cmsWrite' => 'Edit Pages, Gallery & FAQs',
+            'kioskRead' => 'View Kiosk Manager',
+            'kioskWrite' => 'Manage Kiosk Slides & Ticker',
+        ],
+        'Reports & Multi-Branch' => [
+            'reportsRead' => 'View & Export Reports (CSV)',
+            'branchesView' => 'View Branch Summary Overview',
+        ],
     ];
+}
+
+function all_permission_keys(): array
+{
+    $keys = [];
+    foreach (rbac_permission_catalog() as $group) {
+        foreach ($group as $k => $_label) {
+            $keys[] = $k;
+        }
+    }
+    return $keys;
+}
+
+function empty_permission_map(): array
+{
+    $map = [];
+    foreach (all_permission_keys() as $k) {
+        $map[$k] = false;
+    }
+    return $map;
+}
+
+function full_permission_map(): array
+{
+    $map = [];
+    foreach (all_permission_keys() as $k) {
+        $map[$k] = true;
+    }
+    return $map;
+}
+
+function make_perm_map(array $grantedKeys): array
+{
+    $map = empty_permission_map();
+    foreach ($grantedKeys as $k) {
+        if (array_key_exists($k, $map)) {
+            $map[$k] = true;
+        }
+    }
+    return $map;
+}
+
+function default_role_definitions(): array
+{
+    return [
+        [
+            'slug' => 'super_admin',
+            'name' => 'Super Administrator',
+            'description' => 'Full unrestricted Head Office access (including Role Management, Settings & Admin Lock Login).',
+            'login_channel' => 'admin',
+            'is_system' => 1,
+            'permissions' => full_permission_map(),
+        ],
+        [
+            'slug' => 'branch_manager',
+            'name' => 'Branch Manager',
+            'description' => 'Runs daily branch operations, admissions, fees, academics & staff attendance without deleting students or editing system settings.',
+            'login_channel' => 'cms',
+            'is_system' => 1,
+            'permissions' => make_perm_map([
+                'inquiriesRead', 'inquiriesWrite', 'studentsRead', 'studentsWrite',
+                'batchesRead', 'batchesWrite', 'guardianLogRead', 'guardianLogWrite',
+                'attendanceRead', 'attendanceWrite', 'gatePassesRead', 'gatePassesWrite',
+                'transportRead', 'transportWrite', 'timetableRead', 'timetableWrite',
+                'assignmentsRead', 'syllabusRead', 'assessmentsRead', 'examsRead', 'examsWrite',
+                'certificatesRead', 'certificatesWrite', 'alumniRead', 'alumniWrite',
+                'feesRead', 'feesWrite', 'scholarshipsRead', 'scholarshipsWrite',
+                'remindersRead', 'remindersWrite', 'storeRead', 'storeWrite', 'viewRevenue',
+                'hrRead', 'ticketsRead', 'ticketsWrite', 'libraryRead', 'assetsRead',
+                'calendarRead', 'calendarWrite', 'noticesRead', 'noticesWrite',
+                'kioskRead', 'reportsRead', 'branchesView',
+            ]),
+        ],
+        [
+            'slug' => 'accountant',
+            'name' => 'Accountant / Cashier',
+            'description' => 'Minimum-privilege finance role: fee collection, receipts, reminders, store, ledger, payroll view & financial exports.',
+            'login_channel' => 'cms',
+            'is_system' => 1,
+            'permissions' => make_perm_map([
+                'studentsRead', 'feesRead', 'feesWrite', 'scholarshipsRead', 'scholarshipsWrite',
+                'remindersRead', 'remindersWrite', 'storeRead', 'storeWrite', 'viewRevenue',
+                'hrRead', 'noticesRead', 'calendarRead', 'reportsRead',
+            ]),
+        ],
+        [
+            'slug' => 'teacher',
+            'name' => 'Teacher / Faculty',
+            'description' => 'Minimum-privilege teaching role: attendance, assignments, syllabus, quizzes & student progress. No fees, revenue, or deletes.',
+            'login_channel' => 'cms',
+            'is_system' => 1,
+            'permissions' => make_perm_map([
+                'studentsRead', 'batchesRead', 'guardianLogRead', 'attendanceRead', 'attendanceWrite',
+                'timetableRead', 'assignmentsRead', 'assignmentsWrite', 'syllabusRead', 'syllabusWrite',
+                'assessmentsRead', 'assessmentsWrite', 'examsRead', 'certificatesRead',
+                'libraryRead', 'calendarRead', 'noticesRead', 'ticketsRead', 'reportsRead',
+            ]),
+        ],
+        [
+            'slug' => 'receptionist',
+            'name' => 'Front Desk / Receptionist',
+            'description' => 'Handles inquiries, gate passes, guardian logs, student lookup, helpdesk tickets & timetable view.',
+            'login_channel' => 'cms',
+            'is_system' => 1,
+            'permissions' => make_perm_map([
+                'inquiriesRead', 'inquiriesWrite', 'studentsRead', 'studentsWrite', 'batchesRead',
+                'guardianLogRead', 'guardianLogWrite', 'gatePassesRead', 'gatePassesWrite',
+                'transportRead', 'timetableRead', 'remindersRead', 'ticketsRead', 'ticketsWrite',
+                'calendarRead', 'noticesRead',
+            ]),
+        ],
+        [
+            'slug' => 'librarian',
+            'name' => 'Librarian / Lab In-Charge',
+            'description' => 'Minimum-privilege resource role: library catalog, book issue/return, and lab/asset inventory.',
+            'login_channel' => 'cms',
+            'is_system' => 1,
+            'permissions' => make_perm_map([
+                'studentsRead', 'libraryRead', 'libraryWrite', 'assetsRead', 'assetsWrite',
+                'calendarRead', 'noticesRead',
+            ]),
+        ],
+        [
+            'slug' => 'student',
+            'name' => 'Student',
+            'description' => 'Student self-service portal access only (quizzes, attendance, fees, assignments & certificates).',
+            'login_channel' => 'cms',
+            'is_system' => 1,
+            'permissions' => empty_permission_map(),
+        ],
+    ];
+}
+
+function default_role_permissions(string $slug): array
+{
+    foreach (default_role_definitions() as $def) {
+        if ($def['slug'] === $slug) {
+            return $def['permissions'];
+        }
+    }
+    return empty_permission_map();
+}
+
+function default_teacher_permissions(): array
+{
+    return default_role_permissions('teacher');
+}
+
+function all_roles(bool $excludeStudent = false): array
+{
+    static $cache = [];
+    $ck = $excludeStudent ? 'nostd' : 'all';
+    if (isset($cache[$ck])) {
+        return $cache[$ck];
+    }
+    try {
+        $sql = $excludeStudent
+            ? "SELECT * FROM roles WHERE slug != 'student' ORDER BY is_system DESC, CASE slug WHEN 'super_admin' THEN 1 WHEN 'branch_manager' THEN 2 WHEN 'accountant' THEN 3 WHEN 'teacher' THEN 4 WHEN 'receptionist' THEN 5 WHEN 'librarian' THEN 6 ELSE 99 END, name ASC"
+            : "SELECT * FROM roles ORDER BY is_system DESC, CASE slug WHEN 'super_admin' THEN 1 WHEN 'branch_manager' THEN 2 WHEN 'accountant' THEN 3 WHEN 'teacher' THEN 4 WHEN 'receptionist' THEN 5 WHEN 'librarian' THEN 6 WHEN 'student' THEN 98 ELSE 99 END, name ASC";
+        $rows = db()->query($sql)->fetchAll();
+        $cache[$ck] = $rows ?: [];
+    } catch (Throwable) {
+        $cache[$ck] = [];
+    }
+    if (empty($cache[$ck])) {
+        $fallback = [];
+        foreach (default_role_definitions() as $d) {
+            if ($excludeStudent && $d['slug'] === 'student') continue;
+            $fallback[] = [
+                'id' => 0,
+                'slug' => $d['slug'],
+                'name' => $d['name'],
+                'description' => $d['description'],
+                'login_channel' => $d['login_channel'],
+                'is_system' => $d['is_system'],
+                'permissions_json' => json_encode($d['permissions']),
+            ];
+        }
+        $cache[$ck] = $fallback;
+    }
+    return $cache[$ck];
+}
+
+function get_role(string $slug): ?array
+{
+    $slug = strtolower(trim($slug));
+    foreach (all_roles(false) as $r) {
+        if (($r['slug'] ?? '') === $slug) {
+            return $r;
+        }
+    }
+    return null;
+}
+
+function role_label(string $slug): string
+{
+    $r = get_role($slug);
+    return $r ? (string) $r['name'] : ucfirst(str_replace('_', ' ', $slug));
+}
+
+function get_role_permissions(string $slug): array
+{
+    if ($slug === 'super_admin') {
+        return full_permission_map();
+    }
+    $base = default_role_permissions($slug);
+    $r = get_role($slug);
+    if ($r && !empty($r['permissions_json'])) {
+        $decoded = json_decode((string) $r['permissions_json'], true);
+        if (is_array($decoded)) {
+            foreach ($decoded as $k => $v) {
+                if (array_key_exists($k, $base)) {
+                    $base[$k] = (bool) $v;
+                }
+            }
+        }
+    }
+    return $base;
 }
 
 function current_user(): ?array
@@ -545,7 +816,7 @@ function current_user(): ?array
         $cached = null;
         return null;
     }
-    $u['permissions'] = $u['permissions_json'] ? (json_decode((string) $u['permissions_json'], true) ?: []) : [];
+    $u['permissions'] = !empty($u['permissions_json']) ? (json_decode((string) $u['permissions_json'], true) ?: []) : [];
     $cached = $u;
     return $u;
 }
@@ -555,15 +826,21 @@ function has_perm(?array $user, string $perm): bool
     if (!$user) {
         return false;
     }
-    if (($user['role'] ?? '') === 'super_admin') {
+    $role = strtolower(trim((string) ($user['role'] ?? '')));
+    if ($role === 'super_admin') {
         return true;
     }
-    $perms = $user['permissions'] ?? [];
-    if (array_key_exists($perm, $perms)) {
-        return (bool) $perms[$perm];
+    if ($role === 'student' || $role === '') {
+        return false;
     }
-    $defaults = default_teacher_permissions();
-    return (bool) ($defaults[$perm] ?? false);
+    // User-level override takes precedence ONLY for keys explicitly stored on the user record
+    $userPerms = $user['permissions'] ?? [];
+    if (is_array($userPerms) && array_key_exists($perm, $userPerms)) {
+        return (bool) $userPerms[$perm];
+    }
+    // Otherwise inherit live from the Role's checkbox matrix in `roles` table
+    $rolePerms = get_role_permissions($role);
+    return (bool) ($rolePerms[$perm] ?? false);
 }
 
 function require_login(): array

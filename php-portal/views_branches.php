@@ -3,14 +3,15 @@ declare(strict_types=1);
 
 function render_branches(array $user): void
 {
-    if (($user['role'] ?? '') !== 'super_admin') {
-        echo '<div class="card muted">Multi-Branch Command Center is restricted to Head Office Administrators.</div>';
+    $isSuperAdmin = (($user['role'] ?? '') === 'super_admin');
+    if (!$isSuperAdmin && !has_perm($user, 'branchesView')) {
+        echo '<div class="card muted">Multi-Branch Command Center requires branch view permission.</div>';
         return;
     }
 
     $pdo = db();
     $sub = preg_replace('/[^a-z_]/', '', (string) ($_GET['sub'] ?? 'overview'));
-    if (!in_array($sub, ['overview', 'manage', 'transfers', 'assignments'], true)) {
+    if (!$isSuperAdmin || !in_array($sub, ['overview', 'manage', 'transfers', 'assignments'], true)) {
         $sub = 'overview';
     }
     $month = current_month();
@@ -95,25 +96,29 @@ function render_branches(array $user): void
         <p class="muted">Consolidated campus oversight, branch targets, transfers &amp; staff assignments</p>
       </div>
       <div class="head-actions">
-        <?php if ($activeBranchId > 0): ?>
-          <form method="post" class="inline">
-            <?= csrf_field() ?>
-            <input type="hidden" name="action" value="switch_branch">
-            <input type="hidden" name="branch_id" value="0">
-            <input type="hidden" name="return_tab" value="branches">
-            <button type="submit" class="btn btn-outline">View All Branches (HQ)</button>
-          </form>
+        <?php if ($isSuperAdmin): ?>
+          <?php if ($activeBranchId > 0): ?>
+            <form method="post" class="inline">
+              <?= csrf_field() ?>
+              <input type="hidden" name="action" value="switch_branch">
+              <input type="hidden" name="branch_id" value="0">
+              <input type="hidden" name="return_tab" value="branches">
+              <button type="submit" class="btn btn-outline">View All Branches (HQ)</button>
+            </form>
+          <?php endif; ?>
+          <a href="print.php?doc=branches" target="_blank" rel="noopener" class="btn btn-outline">Print Report</a>
+          <a href="index.php?export=csv&type=branches" class="btn btn-gold">Export CSV</a>
         <?php endif; ?>
-        <a href="print.php?doc=branches" target="_blank" rel="noopener" class="btn btn-outline">Print Report</a>
-        <a href="index.php?export=csv&type=branches" class="btn btn-gold">Export CSV</a>
       </div>
     </div>
 
     <div class="subtabs">
       <a href="index.php?tab=branches&sub=overview" class="<?= $sub === 'overview' ? 'active' : '' ?>">Executive Overview</a>
-      <a href="index.php?tab=branches&sub=manage" class="<?= $sub === 'manage' ? 'active' : '' ?>">Manage Branches (<?= e(count($branches)) ?>)</a>
-      <a href="index.php?tab=branches&sub=transfers" class="<?= $sub === 'transfers' ? 'active' : '' ?>">Student Transfers</a>
-      <a href="index.php?tab=branches&sub=assignments" class="<?= $sub === 'assignments' ? 'active' : '' ?>">Staff Assignments</a>
+      <?php if ($isSuperAdmin): ?>
+        <a href="index.php?tab=branches&sub=manage" class="<?= $sub === 'manage' ? 'active' : '' ?>">Manage Branches (<?= e(count($branches)) ?>)</a>
+        <a href="index.php?tab=branches&sub=transfers" class="<?= $sub === 'transfers' ? 'active' : '' ?>">Student Transfers</a>
+        <a href="index.php?tab=branches&sub=assignments" class="<?= $sub === 'assignments' ? 'active' : '' ?>">Staff Assignments</a>
+      <?php endif; ?>
     </div>
 
     <?php if ($sub === 'overview'): ?>
@@ -202,15 +207,19 @@ function render_branches(array $user): void
                     <?php endif; ?>
                   </td>
                   <td class="num">
-                    <form method="post" class="inline">
-                      <?= csrf_field() ?>
-                      <input type="hidden" name="action" value="switch_branch">
-                      <input type="hidden" name="branch_id" value="<?= e($bid) ?>">
-                      <input type="hidden" name="return_tab" value="dashboard">
-                      <button type="submit" class="btn btn-xs <?= $isCurrent ? 'btn-gold' : 'btn-primary' ?>">
-                        <?= $isCurrent ? 'Active View' : 'Enter Branch' ?>
-                      </button>
-                    </form>
+                    <?php if ($isSuperAdmin): ?>
+                      <form method="post" class="inline">
+                        <?= csrf_field() ?>
+                        <input type="hidden" name="action" value="switch_branch">
+                        <input type="hidden" name="branch_id" value="<?= e($bid) ?>">
+                        <input type="hidden" name="return_tab" value="dashboard">
+                        <button type="submit" class="btn btn-xs <?= $isCurrent ? 'btn-gold' : 'btn-primary' ?>">
+                          <?= $isCurrent ? 'Active View' : 'Enter Branch' ?>
+                        </button>
+                      </form>
+                    <?php else: ?>
+                      <span class="xs muted"><?= $isCurrent ? 'Your Branch' : 'Read-only' ?></span>
+                    <?php endif; ?>
                   </td>
                 </tr>
               <?php endforeach; ?>
@@ -472,7 +481,7 @@ function render_branches(array $user): void
       </div>
 
     <?php else:
-      $staffUsers = $pdo->query("SELECT id, username, name, role, category, active, branch_id FROM users WHERE role IN ('super_admin', 'teacher') ORDER BY role ASC, name ASC")->fetchAll();
+      $staffUsers = $pdo->query("SELECT id, username, name, role, category, active, branch_id FROM users WHERE role != 'student' ORDER BY role ASC, name ASC")->fetchAll();
     ?>
       <div class="card">
         <h2>Staff &amp; Account Branch Assignments</h2>
@@ -496,7 +505,7 @@ function render_branches(array $user): void
                     <div style="font-weight:700"><?= e($su['name']) ?></div>
                     <div class="xs muted mono">@<?= e($su['username']) ?></div>
                   </td>
-                  <td><span class="tag <?= $su['role'] === 'super_admin' ? 'tag-gold' : 'tag-navy' ?>"><?= e(ucfirst(str_replace('_', ' ', (string) $su['role']))) ?></span></td>
+                  <td><span class="tag <?= $su['role'] === 'super_admin' ? 'tag-gold' : 'tag-navy' ?>"><?= e(role_label((string) $su['role'])) ?></span></td>
                   <td><?= e($su['category'] ?: 'All / Admin') ?></td>
                   <td><span class="tag <?= (int) $su['active'] === 1 ? 'tag-green' : 'tag-red' ?>"><?= (int) $su['active'] === 1 ? 'Active' : 'Disabled' ?></span></td>
                   <td colspan="2">

@@ -10,6 +10,7 @@ require_once __DIR__ . '/views_cms.php';
 require_once __DIR__ . '/views_pro.php';
 require_once __DIR__ . '/views_suite.php';
 require_once __DIR__ . '/views_branches.php';
+require_once __DIR__ . '/views_roles.php';
 
 handle_ajax_get();
 handle_export_get();
@@ -59,36 +60,37 @@ if ($user) {
         $navItems[] = ['profile', 'My Profile'];
     } else {
         $navItems[] = ['dashboard', 'Dashboard'];
-        if ($user['role'] === 'super_admin') $navItems[] = ['branches', 'Branches'];
+        if ($user['role'] === 'super_admin' || has_perm($user, 'branchesView')) $navItems[] = ['branches', 'Branches'];
         if (has_perm($user, 'inquiriesRead')) $navItems[] = ['inquiries', 'Admissions'];
         if (has_perm($user, 'studentsRead')) $navItems[] = ['students', 'Students'];
-        if (has_perm($user, 'studentsRead')) $navItems[] = ['batches', 'Batches'];
-        if (has_perm($user, 'studentsRead')) $navItems[] = ['guardian_log', 'Guardian Log'];
+        if (has_perm($user, 'batchesRead')) $navItems[] = ['batches', 'Batches'];
+        if (has_perm($user, 'guardianLogRead')) $navItems[] = ['guardian_log', 'Guardian Log'];
         if (has_perm($user, 'attendanceRead')) $navItems[] = ['attendance', 'Attendance'];
-        if (has_perm($user, 'attendanceRead')) $navItems[] = ['gate_passes', 'Gate Passes'];
+        if (has_perm($user, 'gatePassesRead')) $navItems[] = ['gate_passes', 'Gate Passes'];
         if (has_perm($user, 'timetableRead')) $navItems[] = ['timetable', 'Timetable'];
         if (has_perm($user, 'feesRead')) $navItems[] = ['fees', 'Fee Management'];
-        if (has_perm($user, 'feesRead')) $navItems[] = ['scholarships', 'Scholarships'];
-        if (has_perm($user, 'feesRead')) $navItems[] = ['reminders', 'Fee Reminders'];
-        if (has_perm($user, 'feesRead')) $navItems[] = ['store', 'Campus Store'];
+        if (has_perm($user, 'scholarshipsRead')) $navItems[] = ['scholarships', 'Scholarships'];
+        if (has_perm($user, 'remindersRead')) $navItems[] = ['reminders', 'Fee Reminders'];
+        if (has_perm($user, 'storeRead')) $navItems[] = ['store', 'Campus Store'];
         if (has_perm($user, 'viewRevenue')) $navItems[] = ['finances', 'Finances'];
         if (has_perm($user, 'hrRead')) $navItems[] = ['hr_payroll', 'HR & Payroll'];
         if (has_perm($user, 'assignmentsRead')) $navItems[] = ['assignments', 'Assignments'];
-        if (has_perm($user, 'assignmentsRead')) $navItems[] = ['syllabus', 'Syllabus Plan'];
+        if (has_perm($user, 'syllabusRead')) $navItems[] = ['syllabus', 'Syllabus Plan'];
         if (has_perm($user, 'assessmentsRead')) $navItems[] = ['assessments', 'Assessments'];
-        if (has_perm($user, 'assessmentsRead')) $navItems[] = ['exams', 'Exam Date Sheet'];
-        if (has_perm($user, 'studentsRead')) $navItems[] = ['certificates', 'Certificates'];
-        if (has_perm($user, 'studentsRead')) $navItems[] = ['alumni', 'Alumni'];
-        if (has_perm($user, 'studentsRead')) $navItems[] = ['transport', 'Transport'];
-        $navItems[] = ['tickets', 'Helpdesk'];
-        $navItems[] = ['library', 'Library'];
-        $navItems[] = ['assets', 'Assets / Labs'];
-        if (has_perm($user, 'noticesRead')) $navItems[] = ['calendar', 'Calendar'];
+        if (has_perm($user, 'examsRead')) $navItems[] = ['exams', 'Exam Date Sheet'];
+        if (has_perm($user, 'certificatesRead')) $navItems[] = ['certificates', 'Certificates'];
+        if (has_perm($user, 'alumniRead')) $navItems[] = ['alumni', 'Alumni'];
+        if (has_perm($user, 'transportRead')) $navItems[] = ['transport', 'Transport'];
+        if (has_perm($user, 'ticketsRead')) $navItems[] = ['tickets', 'Helpdesk'];
+        if (has_perm($user, 'libraryRead')) $navItems[] = ['library', 'Library'];
+        if (has_perm($user, 'assetsRead')) $navItems[] = ['assets', 'Assets / Labs'];
+        if (has_perm($user, 'calendarRead')) $navItems[] = ['calendar', 'Calendar'];
         if (has_perm($user, 'noticesRead')) $navItems[] = ['notices', 'Notice Board'];
-        if (has_perm($user, 'noticesRead')) $navItems[] = ['cms', 'Website CMS'];
-        if (has_perm($user, 'noticesRead')) $navItems[] = ['kiosk_mgr', 'Kiosk Manager'];
+        if (has_perm($user, 'cmsRead')) $navItems[] = ['cms', 'Website CMS'];
+        if (has_perm($user, 'kioskRead')) $navItems[] = ['kiosk_mgr', 'Kiosk Manager'];
         if (has_perm($user, 'reportsRead')) $navItems[] = ['reports', 'Reports'];
         if ($user['role'] === 'super_admin') {
+            $navItems[] = ['roles', 'Roles & RBAC'];
             $navItems[] = ['settings', 'Settings'];
             $navItems[] = ['logs', 'Activity Logs'];
         }
@@ -454,58 +456,67 @@ if ($user) {
               else echo '<div class="card muted">Permission required.</div>';
               break;
           case 'certificates':
-              if (has_perm($user, 'studentsRead')) render_certificates($user);
+              if (has_perm($user, 'certificatesRead')) render_certificates($user);
               else echo '<div class="card muted">Permission required.</div>';
               break;
           case 'batches':
-              if (has_perm($user, 'studentsRead')) render_batches($user);
+              if (has_perm($user, 'batchesRead')) render_batches($user);
               else echo '<div class="card muted">Permission required.</div>';
               break;
           case 'scholarships':
-              if (has_perm($user, 'feesRead')) render_scholarships($user);
+              if (has_perm($user, 'scholarshipsRead')) render_scholarships($user);
               else echo '<div class="card muted">Permission required.</div>';
               break;
           case 'reminders':
-              if (has_perm($user, 'feesRead')) render_reminders($user);
+              if (has_perm($user, 'remindersRead')) render_reminders($user);
               else echo '<div class="card muted">Permission required.</div>';
               break;
           case 'exams':
-              if (has_perm($user, 'assessmentsRead')) render_exams($user);
+              if (has_perm($user, 'examsRead')) render_exams($user);
               else echo '<div class="card muted">Permission required.</div>';
               break;
           case 'alumni':
-              if (has_perm($user, 'studentsRead')) render_alumni($user);
+              if (has_perm($user, 'alumniRead')) render_alumni($user);
               else echo '<div class="card muted">Permission required.</div>';
               break;
           case 'gate_passes':
-              if (has_perm($user, 'attendanceRead')) render_gate_passes($user);
+              if (has_perm($user, 'gatePassesRead')) render_gate_passes($user);
               else echo '<div class="card muted">Permission required.</div>';
               break;
           case 'transport':
-              if (has_perm($user, 'studentsRead')) render_transport($user);
+              if (has_perm($user, 'transportRead')) render_transport($user);
               else echo '<div class="card muted">Permission required.</div>';
               break;
           case 'syllabus':
-              if (has_perm($user, 'assignmentsRead')) render_syllabus($user);
+              if (has_perm($user, 'syllabusRead')) render_syllabus($user);
               else echo '<div class="card muted">Permission required.</div>';
               break;
           case 'store':
-              if (has_perm($user, 'feesRead')) render_store($user);
+              if (has_perm($user, 'storeRead')) render_store($user);
               else echo '<div class="card muted">Permission required.</div>';
               break;
           case 'guardian_log':
-              if (has_perm($user, 'studentsRead')) render_guardian_log($user);
+              if (has_perm($user, 'guardianLogRead')) render_guardian_log($user);
               else echo '<div class="card muted">Permission required.</div>';
               break;
-          case 'tickets': render_tickets($user); break;
-          case 'library': render_library($user); break;
-          case 'assets': render_assets($user); break;
+          case 'tickets':
+              if (has_perm($user, 'ticketsRead')) render_tickets($user);
+              else echo '<div class="card muted">Permission required.</div>';
+              break;
+          case 'library':
+              if (has_perm($user, 'libraryRead')) render_library($user);
+              else echo '<div class="card muted">Permission required.</div>';
+              break;
+          case 'assets':
+              if (has_perm($user, 'assetsRead')) render_assets($user);
+              else echo '<div class="card muted">Permission required.</div>';
+              break;
           case 'student_view':
               if (has_perm($user, 'studentsRead')) render_student_view($user);
               else echo '<div class="card muted">Permission required.</div>';
               break;
           case 'calendar':
-              if (has_perm($user, 'noticesRead')) render_calendar($user);
+              if (has_perm($user, 'calendarRead')) render_calendar($user);
               else echo '<div class="card muted">Permission required.</div>';
               break;
           case 'notices':
@@ -513,11 +524,11 @@ if ($user) {
               else echo '<div class="card muted">Permission required.</div>';
               break;
           case 'cms':
-              if (has_perm($user, 'noticesRead')) render_cms($user);
+              if (has_perm($user, 'cmsRead')) render_cms($user);
               else echo '<div class="card muted">Permission required.</div>';
               break;
           case 'kiosk_mgr':
-              if (has_perm($user, 'noticesRead')) render_kiosk_mgr($user);
+              if (has_perm($user, 'kioskRead')) render_kiosk_mgr($user);
               else echo '<div class="card muted">Permission required.</div>';
               break;
           case 'reports':
@@ -525,6 +536,7 @@ if ($user) {
               else echo '<div class="card muted">Permission required.</div>';
               break;
           case 'branches': render_branches($user); break;
+          case 'roles': render_roles($user); break;
           case 'settings': render_settings($user); break;
           case 'logs': render_logs($user); break;
           case 'profile': render_profile($user); break;

@@ -168,7 +168,7 @@ function handle_export_get(): void
             'scholarships', 'scholarship_awards', 'batches', 'fee_reminders',
             'alumni', 'exam_schedules', 'gate_passes', 'transport_routes',
             'transport_allocations', 'syllabus_units', 'store_items', 'store_sales',
-            'guardian_logs', 'branches', 'branch_transfers', 'audit_logs',
+            'guardian_logs', 'branches', 'branch_transfers', 'roles', 'audit_logs',
         ];
         $payload = ['backupDate' => date('c')];
         foreach ($tables as $t) {
@@ -426,7 +426,7 @@ function handle_post_action(): void
         $user = $stmt->fetch();
         $role = $user ? strtolower(trim((string) ($user['role'] ?? ''))) : '';
         $roleAllowed = $user && (
-            ($loginScope === 'cms' && in_array($role, ['student', 'teacher'], true)) ||
+            ($loginScope === 'cms' && $role !== 'super_admin' && $role !== '') ||
             ($loginScope === 'admin' && $role === 'super_admin')
         );
 
@@ -439,13 +439,13 @@ function handle_post_action(): void
                 flash(
                     $loginScope === 'cms'
                         ? 'Admin accounts cannot sign in here. Please use the lock icon in the footer.'
-                        : 'Student and teacher accounts cannot sign in here. Please use CMS Login.',
+                        : 'Student, teacher, and staff accounts cannot sign in here. Please use CMS Login.',
                     'error'
                 );
             } else {
                 flash(
                     $loginScope === 'cms'
-                        ? 'Invalid student or teacher username or password.'
+                        ? 'Invalid CMS username or password.'
                         : 'Invalid admin username or password.',
                     'error'
                 );
@@ -1110,21 +1110,23 @@ function handle_post_action(): void
         $uname = strtolower(trim((string) ($_POST['username'] ?? '')));
         $pass = (string) ($_POST['password'] ?? '');
         $name = trim((string) ($_POST['name'] ?? ''));
-        $role = ($_POST['role'] ?? 'teacher') === 'super_admin' ? 'super_admin' : 'teacher';
+        $reqRole = strtolower(preg_replace('/[^a-z0-9_]/i', '', trim((string) ($_POST['role'] ?? 'teacher'))));
+        $validRole = ($reqRole !== '' && $reqRole !== 'student' && get_role($reqRole) !== null) ? $reqRole : 'teacher';
         $cat = trim((string) ($_POST['category'] ?? ''));
         if ($uname === '' || strlen($pass) < 6) {
             flash('Username and a password of at least 6 characters are required.', 'warning');
-            redirect('index.php?tab=settings');
+            redirect('index.php?tab=settings&sub=staff');
         }
         $staffBranch = (int) ($_POST['branch_id'] ?? target_branch_for_insert($user));
         if ($staffBranch <= 0 || get_branch($staffBranch) === null) {
             $staffBranch = default_branch_id();
         }
-        $pdo->prepare('INSERT INTO users (username, password_hash, role, name, category, active, permissions_json, branch_id) VALUES (?,?,?,?,?,1,?,?)')
-            ->execute([$uname, password_hash($pass, PASSWORD_DEFAULT), $role, $name, $role === 'teacher' ? $cat : null, $role === 'teacher' ? json_encode(default_teacher_permissions()) : null, $staffBranch]);
-        log_activity("Created staff account @{$uname} (" . branch_name($staffBranch) . ")", 'warning');
-        flash("Created staff account @{$uname}.", 'success');
-        redirect('index.php?tab=settings');
+        // Leave permissions_json NULL so user inherits live from the role's checkbox matrix
+        $pdo->prepare('INSERT INTO users (username, password_hash, role, name, category, active, permissions_json, branch_id) VALUES (?,?,?,?,?,1,NULL,?)')
+            ->execute([$uname, password_hash($pass, PASSWORD_DEFAULT), $validRole, $name, $cat !== '' ? $cat : null, $staffBranch]);
+        log_activity("Created staff account @{$uname} with role {$validRole} (" . branch_name($staffBranch) . ")", 'warning');
+        flash("Created staff account @{$uname} (" . role_label($validRole) . ").", 'success');
+        redirect('index.php?tab=settings&sub=staff');
     }
 
     if ($action === 'clear_logs' && $user['role'] === 'super_admin') {
@@ -1315,16 +1317,16 @@ function handle_post_action(): void
         $chk = $pdo->prepare('SELECT role FROM users WHERE id = ?');
         $chk->execute([$uid]);
         $targetRole = (string) $chk->fetchColumn();
-        if ($targetRole === 'teacher') {
-            $allowedKeys = array_keys(default_teacher_permissions());
+        if ($targetRole !== '' && $targetRole !== 'super_admin' && $targetRole !== 'student') {
+            $allowedKeys = all_permission_keys();
             $postedPerms = (array) ($_POST['perms'] ?? []);
             $clean = [];
             foreach ($allowedKeys as $k) {
                 $clean[$k] = !empty($postedPerms[$k]);
             }
             $pdo->prepare('UPDATE users SET permissions_json = ? WHERE id = ?')->execute([json_encode($clean), $uid]);
-            log_activity("Updated permissions for staff user #{$uid}", 'warning');
-            flash('Staff permissions saved.', 'success');
+            log_activity("Updated custom permission override for user #{$uid}", 'warning');
+            flash('Custom user permission override saved.', 'success');
         }
         redirect('index.php?tab=settings&sub=staff');
     }
@@ -1420,6 +1422,7 @@ function handle_post_action(): void
             'guardian_logs' => ['id', 'student_id', 'contact_person', 'phone', 'channel', 'topic', 'summary', 'follow_up_date', 'status', 'logged_by', 'log_date'],
             'branches' => ['id', 'branch_code', 'name', 'city', 'address', 'phone', 'email', 'manager_name', 'opening_hours', 'status', 'is_head_office', 'monthly_target_revenue', 'notes', 'created_at'],
             'branch_transfers' => ['id', 'transfer_no', 'student_id', 'from_branch_id', 'to_branch_id', 'transfer_date', 'reason', 'transferred_by', 'status', 'note'],
+            'roles' => ['id', 'slug', 'name', 'description', 'login_channel', 'is_system', 'permissions_json', 'created_at', 'updated_at'],
             'audit_logs' => ['id', 'action', 'actor', 'log_time', 'log_type'],
         ];
         $restoredTables = 0;
@@ -3126,6 +3129,183 @@ function handle_post_action(): void
         log_activity("Assigned user #{$uid} to branch {$b['name']}", 'info');
         flash("Account assigned to {$b['name']}.", 'success');
         redirect('index.php?tab=branches&sub=assignments');
+    }
+
+    // --- RBAC ROLE MANAGEMENT (Super Admin Only) ---
+    if ($action === 'save_role_permissions') {
+        if (($user['role'] ?? '') !== 'super_admin') {
+            flash('Only Super Administrators can edit role permissions.', 'error');
+            redirect('index.php?tab=dashboard');
+        }
+        $slug = strtolower(preg_replace('/[^a-z0-9_]/i', '', (string) ($_POST['role_slug'] ?? '')));
+        $roleRow = get_role($slug);
+        if (!$roleRow) {
+            flash('Role not found.', 'error');
+            redirect('index.php?tab=roles');
+        }
+        if ($slug === 'super_admin') {
+            flash('Super Administrator always retains full locked access to prevent self-lockout.', 'warning');
+            redirect('index.php?tab=roles&role=super_admin');
+        }
+        $postedPerms = (array) ($_POST['perms'] ?? []);
+        $clean = [];
+        foreach (all_permission_keys() as $k) {
+            $clean[$k] = !empty($postedPerms[$k]);
+        }
+        $now = date('Y-m-d H:i:s');
+        $pdo->prepare('UPDATE roles SET permissions_json = ?, updated_at = ? WHERE slug = ?')
+            ->execute([json_encode($clean), $now, $slug]);
+
+        $syncUsers = !empty($_POST['sync_users']);
+        if ($syncUsers) {
+            $pdo->prepare('UPDATE users SET permissions_json = NULL WHERE role = ?')->execute([$slug]);
+        }
+        $enabledCount = count(array_filter($clean));
+        log_activity("Updated RBAC checkboxes for role '{$slug}' ({$enabledCount} permissions enabled" . ($syncUsers ? ', synced users' : '') . ')', 'warning');
+        flash('Saved permissions for ' . $roleRow['name'] . " ({$enabledCount} features enabled" . ($syncUsers ? ' & synced to assigned accounts' : '') . ').', 'success');
+        redirect('index.php?tab=roles&sub=matrix&role=' . urlencode($slug));
+    }
+
+    if ($action === 'create_role') {
+        if (($user['role'] ?? '') !== 'super_admin') {
+            flash('Only Super Administrators can create roles.', 'error');
+            redirect('index.php?tab=dashboard');
+        }
+        $name = trim((string) ($_POST['name'] ?? ''));
+        $rawSlug = trim((string) ($_POST['slug'] ?? ''));
+        $slug = strtolower((string) preg_replace('/[^a-z0-9_]+/', '_', $rawSlug !== '' ? $rawSlug : $name));
+        $slug = trim($slug, '_');
+        $desc = trim((string) ($_POST['description'] ?? ''));
+        $cloneFrom = strtolower(trim((string) ($_POST['clone_from'] ?? '')));
+
+        if ($name === '' || $slug === '' || strlen($slug) < 2) {
+            flash('Role name and valid slug (letters, numbers, underscore) are required.', 'warning');
+            redirect('index.php?tab=roles&sub=roles');
+        }
+        if (get_role($slug) !== null) {
+            flash("A role with key \"{$slug}\" already exists.", 'error');
+            redirect('index.php?tab=roles&sub=roles');
+        }
+        $startPerms = empty_permission_map();
+        if ($cloneFrom !== '' && $cloneFrom !== 'super_admin' && get_role($cloneFrom) !== null) {
+            $startPerms = get_role_permissions($cloneFrom);
+        }
+        $now = date('Y-m-d H:i:s');
+        try {
+            $pdo->prepare("INSERT INTO roles (slug, name, description, login_channel, is_system, permissions_json, created_at, updated_at) VALUES (?,?,?,'cms',0,?,?,?)")
+                ->execute([$slug, $name, $desc, json_encode($startPerms), $now, $now]);
+            log_activity("Created custom role '{$name}' ({$slug})", 'success');
+            flash("Custom role \"{$name}\" created. Tick its permissions below!", 'success');
+            redirect('index.php?tab=roles&sub=matrix&role=' . urlencode($slug));
+        } catch (Throwable) {
+            flash('Could not create role. Ensure the role key is unique.', 'error');
+            redirect('index.php?tab=roles&sub=roles');
+        }
+    }
+
+    if ($action === 'update_role_meta') {
+        if (($user['role'] ?? '') !== 'super_admin') {
+            flash('Only Super Administrators can edit roles.', 'error');
+            redirect('index.php?tab=dashboard');
+        }
+        $slug = strtolower(trim((string) ($_POST['role_slug'] ?? '')));
+        $name = trim((string) ($_POST['name'] ?? ''));
+        $desc = trim((string) ($_POST['description'] ?? ''));
+        if ($slug === '' || $name === '' || get_role($slug) === null) {
+            flash('Valid role and display name are required.', 'warning');
+            redirect('index.php?tab=roles&sub=roles');
+        }
+        $pdo->prepare('UPDATE roles SET name = ?, description = ?, updated_at = ? WHERE slug = ?')
+            ->execute([$name, $desc, date('Y-m-d H:i:s'), $slug]);
+        log_activity("Updated role metadata for '{$slug}'", 'info');
+        flash("Role \"{$name}\" updated.", 'success');
+        redirect('index.php?tab=roles&sub=roles');
+    }
+
+    if ($action === 'reset_role_defaults') {
+        if (($user['role'] ?? '') !== 'super_admin') {
+            flash('Only Super Administrators can reset role defaults.', 'error');
+            redirect('index.php?tab=dashboard');
+        }
+        $slug = strtolower(trim((string) ($_POST['role_slug'] ?? '')));
+        $roleRow = get_role($slug);
+        if (!$roleRow || $slug === 'super_admin') {
+            flash('Cannot reset that role.', 'warning');
+            redirect('index.php?tab=roles&sub=matrix');
+        }
+        $defaults = default_role_permissions($slug);
+        $pdo->prepare('UPDATE roles SET permissions_json = ?, updated_at = ? WHERE slug = ?')
+            ->execute([json_encode($defaults), date('Y-m-d H:i:s'), $slug]);
+        $pdo->prepare('UPDATE users SET permissions_json = NULL WHERE role = ?')->execute([$slug]);
+        log_activity("Reset role '{$slug}' to minimum default permissions", 'warning');
+        flash("Reset \"{$roleRow['name']}\" to minimum-privilege default rules.", 'success');
+        redirect('index.php?tab=roles&sub=matrix&role=' . urlencode($slug));
+    }
+
+    if ($action === 'delete_role') {
+        if (($user['role'] ?? '') !== 'super_admin') {
+            flash('Only Super Administrators can delete roles.', 'error');
+            redirect('index.php?tab=dashboard');
+        }
+        $slug = strtolower(trim((string) ($_POST['role_slug'] ?? '')));
+        $roleRow = get_role($slug);
+        if (!$roleRow) {
+            flash('Role not found.', 'error');
+            redirect('index.php?tab=roles&sub=roles');
+        }
+        if ((int) ($roleRow['is_system'] ?? 0) === 1) {
+            flash('System default roles cannot be deleted.', 'error');
+            redirect('index.php?tab=roles&sub=roles');
+        }
+        $cntStmt = $pdo->prepare('SELECT COUNT(*) FROM users WHERE role = ?');
+        $cntStmt->execute([$slug]);
+        $assigned = (int) $cntStmt->fetchColumn();
+        if ($assigned > 0) {
+            flash("Cannot delete \"{$roleRow['name']}\": {$assigned} user(s) still use this role. Reassign them first.", 'error');
+            redirect('index.php?tab=roles&sub=roles');
+        }
+        $pdo->prepare('DELETE FROM roles WHERE slug = ?')->execute([$slug]);
+        log_activity("Deleted custom role '{$slug}'", 'warning');
+        flash("Custom role \"{$roleRow['name']}\" deleted.", 'info');
+        redirect('index.php?tab=roles&sub=roles');
+    }
+
+    if ($action === 'change_user_role') {
+        if (($user['role'] ?? '') !== 'super_admin') {
+            flash('Only Super Administrators can reassign user roles.', 'error');
+            redirect('index.php?tab=dashboard');
+        }
+        $uid = (int) ($_POST['user_id'] ?? 0);
+        $newRole = strtolower(trim((string) ($_POST['role'] ?? '')));
+        $resetOverride = !empty($_POST['reset_override']);
+        if ($uid === (int) $user['id'] && $newRole !== 'super_admin') {
+            flash('You cannot remove your own Super Administrator role.', 'error');
+            redirect('index.php?tab=roles&sub=users');
+        }
+        if ($uid <= 0 || $newRole === '' || $newRole === 'student' || get_role($newRole) === null) {
+            flash('Please select a valid user and staff role.', 'warning');
+            redirect('index.php?tab=roles&sub=users');
+        }
+        if ($resetOverride) {
+            $pdo->prepare('UPDATE users SET role = ?, permissions_json = NULL WHERE id = ?')->execute([$newRole, $uid]);
+        } else {
+            $pdo->prepare('UPDATE users SET role = ? WHERE id = ?')->execute([$newRole, $uid]);
+        }
+        log_activity("Changed role of user #{$uid} to '{$newRole}'", 'warning');
+        flash('User role updated to ' . role_label($newRole) . ($resetOverride ? ' (synced to role checkboxes).' : '.'), 'success');
+        redirect('index.php?tab=roles&sub=users');
+    }
+
+    if ($action === 'reset_user_perm_override') {
+        if (($user['role'] ?? '') !== 'super_admin') {
+            flash('Only Super Administrators can reset user overrides.', 'error');
+            redirect('index.php?tab=dashboard');
+        }
+        $uid = (int) ($_POST['user_id'] ?? 0);
+        $pdo->prepare('UPDATE users SET permissions_json = NULL WHERE id = ?')->execute([$uid]);
+        log_activity("Cleared custom permission override for user #{$uid}", 'info');
+        flash('Account now inherits live from its role checkboxes.', 'success');
+        redirect('index.php?tab=roles&sub=users');
     }
 
     flash('Action completed.', 'info');

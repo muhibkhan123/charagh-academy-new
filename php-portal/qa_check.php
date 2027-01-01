@@ -17,7 +17,7 @@ function fail(string $msg): void { global $failed; $failed++; echo "[FAIL] {$msg
 // 1. Required files & security hardening
 $required = [
     'config.php', 'db.php', 'actions.php', 'index.php', 'website.php',
-    'apply.php', 'verify.php', 'kiosk.php', 'views_pro.php', 'views_suite.php', 'views_branches.php', 'sitemap.php', 'robots.txt',
+    'apply.php', 'verify.php', 'kiosk.php', 'views_pro.php', 'views_suite.php', 'views_branches.php', 'views_roles.php', 'sitemap.php', 'robots.txt',
     'manifest.json', '.htaccess', 'schema.mysql.sql',
     'data/.htaccess', 'uploads/.htaccess', 'uploads/gallery/.htaccess',
     'assets/logo.png', 'assets/logo-192.png',
@@ -43,7 +43,7 @@ try {
         'scholarships', 'scholarship_awards', 'batches', 'fee_reminders',
         'alumni', 'exam_schedules', 'gate_passes', 'transport_routes',
         'transport_allocations', 'syllabus_units', 'store_items', 'store_sales',
-        'guardian_logs', 'branches', 'branch_transfers',
+        'guardian_logs', 'branches', 'branch_transfers', 'roles',
         'login_attempts', 'audit_logs',
     ];
     $driver = $pdo->getAttribute(PDO::ATTR_DRIVER_NAME);
@@ -90,8 +90,8 @@ $logo192Bytes = @filesize($root . '/assets/logo-192.png') ?: 0;
 
 // 6. Security rule checks
 $actionsSrc = (string) file_get_contents($root . '/actions.php');
-(str_contains($actionsSrc, "'login_cms'") && str_contains($actionsSrc, "'login_admin'") && str_contains($actionsSrc, '$routeMode !== $loginScope') && str_contains($actionsSrc, "['student', 'teacher']") && str_contains($actionsSrc, "'super_admin'"))
-    ? ok('Strictly isolated login_cms (student/teacher only) vs login_admin (super_admin only) with URL route locking')
+(str_contains($actionsSrc, "'login_cms'") && str_contains($actionsSrc, "'login_admin'") && str_contains($actionsSrc, '$routeMode !== $loginScope') && str_contains($actionsSrc, "\$role !== 'super_admin'") && str_contains($actionsSrc, "'super_admin'"))
+    ? ok('Strictly isolated login_cms (non-admin roles only) vs login_admin (super_admin only) with URL route locking')
     : fail('Role-separated login gating missing in actions.php');
 
 $robotsSrc = (string) file_get_contents($root . '/robots.txt');

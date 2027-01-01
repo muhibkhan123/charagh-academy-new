@@ -1109,15 +1109,13 @@ function render_settings(array $user): void
         $ec->execute([(int) $_GET['edit_course']]);
         $editCourse = $ec->fetch() ?: null;
     }
-    $permLabels = [
-        'viewRevenue' => 'Finances / Revenue', 'studentsRead' => 'Students Read', 'studentsWrite' => 'Students Edit',
-        'studentsDelete' => 'Students Delete', 'inquiriesRead' => 'Inquiries Read', 'inquiriesWrite' => 'Inquiries Edit',
-        'attendanceRead' => 'Attendance Read', 'attendanceWrite' => 'Attendance Mark', 'timetableRead' => 'Timetable Read',
-        'timetableWrite' => 'Timetable Edit', 'feesRead' => 'Fees Read', 'feesWrite' => 'Fees Collect/Void',
-        'hrRead' => 'HR Read', 'hrWrite' => 'HR & Payroll Write', 'assessmentsRead' => 'Assessments Read',
-        'assessmentsWrite' => 'Assessments Write', 'assignmentsRead' => 'Assignments Read', 'assignmentsWrite' => 'Assignments Write',
-        'noticesRead' => 'Notices Read', 'noticesWrite' => 'Notices Publish', 'reportsRead' => 'Reports Export',
-    ];
+    $permLabels = [];
+    foreach (rbac_permission_catalog() as $grpItems) {
+        foreach ($grpItems as $pk => $pl) {
+            $permLabels[$pk] = $pl;
+        }
+    }
+    $allStaffRoles = all_roles(true);
     ?>
     <div class="page-head">
       <div>
@@ -1196,7 +1194,10 @@ function render_settings(array $user): void
       </div>
     <?php elseif ($sub === 'staff'): ?>
       <div class="card">
-        <h2>Create Staff Account</h2>
+        <div class="row-between" style="flex-wrap:wrap;gap:10px;margin-bottom:8px">
+          <h2 style="margin:0">Create Staff Account</h2>
+          <a href="index.php?tab=roles" class="btn btn-xs btn-gold">Open Role Management (Checkboxes)</a>
+        </div>
         <form method="post" class="form-grid" style="margin-top:12px">
           <?= csrf_field() ?>
           <input type="hidden" name="action" value="create_staff_user">
@@ -1206,25 +1207,33 @@ function render_settings(array $user): void
           <label>Password (min 6) *<input type="password" name="password" minlength="6" required></label>
           <label>Role
             <select name="role">
-              <option value="teacher">Teacher</option>
-              <option value="super_admin">Super Admin</option>
+              <?php foreach ($allStaffRoles as $sr): ?>
+                <option value="<?= e($sr['slug']) ?>" <?= $sr['slug'] === 'teacher' ? 'selected' : '' ?>><?= e($sr['name']) ?></option>
+              <?php endforeach; ?>
             </select>
           </label>
-          <label class="span-2">Assigned Course (optional)<input type="text" name="category" placeholder="Computer Science"></label>
+          <label class="span-2">Assigned Course / Department (optional)<input type="text" name="category" placeholder="Computer Science"></label>
           <div class="span-full row-end"><button type="submit" class="btn btn-primary">Create Account</button></div>
         </form>
       </div>
 
       <div class="stack">
         <?php foreach ($staffUsers as $su):
-          $suPerms = $su['permissions_json'] ? (json_decode((string) $su['permissions_json'], true) ?: default_teacher_permissions()) : default_teacher_permissions();
+          $hasOverride = ($su['role'] !== 'super_admin' && !empty($su['permissions_json']));
+          $roleBase = get_role_permissions((string) $su['role']);
+          $suPerms = $hasOverride ? array_merge($roleBase, json_decode((string) $su['permissions_json'], true) ?: []) : $roleBase;
         ?>
           <div class="card">
             <div class="row-between" style="flex-wrap:wrap;gap:10px">
               <div>
                 <strong><?= e($su['name']) ?></strong> <span class="mono muted xs">@<?= e($su['username']) ?></span>
-                <span class="tag <?= $su['role'] === 'super_admin' ? 'tag-gold' : 'tag-navy' ?>"><?= e($su['role']) ?></span>
+                <span class="tag <?= $su['role'] === 'super_admin' ? 'tag-gold' : 'tag-navy' ?>"><?= e(role_label((string) $su['role'])) ?></span>
                 <span class="tag <?= $su['active'] ? 'tag-green' : 'tag-red' ?>"><?= $su['active'] ? 'Active' : 'Disabled' ?></span>
+                <?php if ($hasOverride): ?>
+                  <span class="tag tag-red">Custom Override</span>
+                <?php elseif ($su['role'] !== 'super_admin'): ?>
+                  <span class="tag tag-slate">Inherits Role</span>
+                <?php endif; ?>
               </div>
               <div class="actions-cell">
                 <form method="post" class="inline-adjust">
@@ -1246,20 +1255,23 @@ function render_settings(array $user): void
                 <?php endif; ?>
               </div>
             </div>
-            <?php if ($su['role'] === 'teacher'): ?>
+            <?php if ($su['role'] !== 'super_admin'): ?>
               <details style="margin-top:12px">
-                <summary class="link-sm" style="cursor:pointer">Manage Role Permissions (21 toggles)</summary>
+                <summary class="link-sm" style="cursor:pointer">Optional Per-User Permission Override (<?= e(count($permLabels)) ?> toggles)</summary>
                 <form method="post" style="margin-top:10px">
                   <?= csrf_field() ?>
                   <input type="hidden" name="action" value="update_staff_permissions">
                   <input type="hidden" name="return_tab" value="settings">
                   <input type="hidden" name="user_id" value="<?= e($su['id']) ?>">
-                  <div class="perm-grid">
+                  <div class="perm-grid" style="grid-template-columns:repeat(auto-fill,minmax(210px,1fr))">
                     <?php foreach ($permLabels as $pk => $plbl): ?>
                       <label class="radio-opt xs"><input type="checkbox" name="perms[<?= e($pk) ?>]" value="1" <?= !empty($suPerms[$pk]) ? 'checked' : '' ?>><span><?= e($plbl) ?></span></label>
                     <?php endforeach; ?>
                   </div>
-                  <div class="row-end" style="margin-top:10px"><button type="submit" class="btn btn-xs btn-primary">Save Permissions</button></div>
+                  <div class="row-end" style="margin-top:10px">
+                    <a href="index.php?tab=roles&sub=matrix&role=<?= e($su['role']) ?>" class="btn btn-xs btn-outline">Edit Role Matrix Instead</a>
+                    <button type="submit" class="btn btn-xs btn-primary">Save User Override</button>
+                  </div>
                 </form>
               </details>
             <?php endif; ?>

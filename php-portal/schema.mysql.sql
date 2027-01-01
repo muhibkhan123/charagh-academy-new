@@ -659,3 +659,16 @@ CREATE TABLE IF NOT EXISTS branch_transfers (
   status VARCHAR(20) NOT NULL DEFAULT 'Completed',
   note TEXT
 ) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS roles (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  slug VARCHAR(40) NOT NULL UNIQUE,
+  name VARCHAR(80) NOT NULL,
+  description VARCHAR(255) DEFAULT '',
+  login_channel VARCHAR(16) NOT NULL DEFAULT 'cms',
+  is_system TINYINT(1) NOT NULL DEFAULT 0,
+  permissions_json TEXT,
+  created_at VARCHAR(30) NOT NULL,
+  updated_at VARCHAR(30) NOT NULL
+) ENGINE=InnoDB;
+

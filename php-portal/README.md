@@ -45,6 +45,7 @@ A complete, standalone **PHP 8+ (PDO)** edition of **The Charagh Academy Portal*
   - **Campus Store & Stationery (`store`)** with books/uniform/supplies stock, low-stock alerts & sidebar badge, restock controls, atomic sales auto-posted to Finances, and CSV export
   - **Guardian Communication Log (`guardian_log`)** with call/WhatsApp/meeting history, follow-up due tracking, topic filters, and CSV export
   - **Multi-Branch Campus Management System (`branches`)** with safe auto-migration from single-branch databases, consolidated **All Branches (HQ)** vs. single-branch switcher, executive comparison table with revenue targets, strict staff/student branch scoping, atomic **Inter-Branch Student Transfers** (with printable transfer slips), CSV export, and printable executive report (`print.php?doc=branches`)
+  - **Role Management & Checkbox RBAC Matrix (`roles`)** with 7 minimum-privilege default roles (`super_admin`, `branch_manager`, `accountant`, `teacher`, `receptionist`, `librarian`, `student`), custom role creation/cloning, full software module-by-module checkbox grid with **Tick All / Read Only / Clear All / Toggle Group**, live user sync, and strict Admin-Lock vs. CMS login separation
   - Apache `.htaccess` hardening and PWA `manifest.json`
 
 ## Quick Run (Local PHP CLI — SQLite)

@@ -608,6 +608,17 @@ function ensure_schema(): void
             status VARCHAR(20) NOT NULL DEFAULT 'Completed',
             note TEXT DEFAULT ''
         )",
+        "CREATE TABLE IF NOT EXISTS roles (
+            id {$autoInc},
+            slug VARCHAR(40) NOT NULL UNIQUE,
+            name VARCHAR(80) NOT NULL,
+            description VARCHAR(255) DEFAULT '',
+            login_channel VARCHAR(16) NOT NULL DEFAULT 'cms',
+            is_system INT NOT NULL DEFAULT 0,
+            permissions_json TEXT DEFAULT NULL,
+            created_at VARCHAR(30) NOT NULL,
+            updated_at VARCHAR(30) NOT NULL
+        )",
     ];
 
     foreach ($queries as $sql) {
@@ -706,6 +717,31 @@ function ensure_schema(): void
         }
     } catch (Throwable) {
         // Ignore if not yet ready
+    }
+
+    // Ensure minimum-privilege default RBAC roles exist (never overwrites customized roles)
+    try {
+        if (function_exists('default_role_definitions')) {
+            $now = date('Y-m-d H:i:s');
+            $sqlRole = $driver === 'mysql'
+                ? 'INSERT IGNORE INTO roles (slug, name, description, login_channel, is_system, permissions_json, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?)'
+                : 'INSERT OR IGNORE INTO roles (slug, name, description, login_channel, is_system, permissions_json, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?)';
+            $rStmt = $pdo->prepare($sqlRole);
+            foreach (default_role_definitions() as $def) {
+                $rStmt->execute([
+                    $def['slug'],
+                    $def['name'],
+                    $def['description'],
+                    $def['login_channel'],
+                    $def['is_system'],
+                    json_encode($def['permissions']),
+                    $now,
+                    $now,
+                ]);
+            }
+        }
+    } catch (Throwable) {
+        // Ignore if roles table not ready
     }
 }
 
