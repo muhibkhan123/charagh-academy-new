@@ -6,6 +6,7 @@ ensure_schema();
 
 header('X-Robots-Tag: noindex, nofollow');
 header('X-Content-Type-Options: nosniff');
+send_no_cache_headers();
 
 $settings = get_settings();
 $user = current_user();

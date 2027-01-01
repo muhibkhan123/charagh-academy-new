@@ -25,15 +25,69 @@ declare(strict_types=1);
     }
 })();
 
-// Secure session cookie configuration
-$isHttps = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off')
-    || (($_SERVER['SERVER_PORT'] ?? '') === '443')
-    || (($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '') === 'https');
+function is_https_request(): bool
+{
+    if (!empty($_SERVER['HTTPS']) && strtolower((string) $_SERVER['HTTPS']) !== 'off') {
+        return true;
+    }
+    if ((string) ($_SERVER['SERVER_PORT'] ?? '') === '443') {
+        return true;
+    }
+    $xfp = (string) ($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '');
+    if ($xfp !== '') {
+        $first = strtolower(trim(explode(',', $xfp)[0]));
+        if ($first === 'https') {
+            return true;
+        }
+    }
+    $cfv = (string) ($_SERVER['HTTP_CF_VISITOR'] ?? '');
+    if ($cfv !== '' && str_contains(strtolower($cfv), '"scheme":"https"')) {
+        return true;
+    }
+    return false;
+}
 
+function app_cookie_path(): string
+{
+    $script = str_replace('\\', '/', (string) ($_SERVER['SCRIPT_NAME'] ?? '/'));
+    $dir = dirname($script);
+    if ($dir === '/' || $dir === '\\' || $dir === '.' || $dir === '') {
+        return '/';
+    }
+    return '/' . trim($dir, '/') . '/';
+}
+
+function send_no_cache_headers(): void
+{
+    if (headers_sent()) {
+        return;
+    }
+    header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0, private');
+    header('Pragma: no-cache');
+    header('Expires: 0');
+}
+
+// Fall back to protected data/sessions folder if host default session path is missing or unwritable
+if (session_status() !== PHP_SESSION_ACTIVE && strtolower((string) ini_get('session.save_handler')) === 'files') {
+    $rawSave = (string) session_save_path();
+    $saveDir = str_contains($rawSave, ';') ? substr($rawSave, (int) strrpos($rawSave, ';') + 1) : $rawSave;
+    if ($saveDir === '' || !@is_dir($saveDir) || !@is_writable($saveDir)) {
+        $fallbackSessions = __DIR__ . '/data/sessions';
+        if (!is_dir($fallbackSessions)) {
+            @mkdir($fallbackSessions, 0700, true);
+        }
+        if (@is_dir($fallbackSessions) && @is_writable($fallbackSessions)) {
+            session_save_path($fallbackSessions);
+        }
+    }
+}
+
+// Secure session cookie configuration
+$isHttps = is_https_request();
 session_name('TCA_PORTAL_SESS');
 session_set_cookie_params([
     'lifetime' => 0,
-    'path' => '/',
+    'path' => app_cookie_path(),
     'secure' => $isHttps,
     'httponly' => true,
     'samesite' => 'Lax',
@@ -398,7 +452,15 @@ function verify_csrf(): void
     $real = (string) ($_SESSION['csrf_token'] ?? '');
     if ($sent === '' || $real === '' || !hash_equals($real, $sent)) {
         flash('Session check failed. Please refresh and try again.', 'error');
-        redirect('index.php');
+        $u = current_user();
+        if ($u) {
+            redirect('index.php?tab=' . (($u['role'] ?? '') === 'student' ? 'student_portal' : 'dashboard'));
+        }
+        $loginRoute = ($_GET['login'] ?? '') === 'admin' ? 'admin' : 'cms';
+        if (($_POST['action'] ?? '') === 'public_contact') {
+            redirect('website.php#contact');
+        }
+        redirect('index.php?login=' . $loginRoute);
     }
 }
 
@@ -416,6 +478,9 @@ function pop_flashes(): array
 
 function redirect(string $url): never
 {
+    if (session_status() === PHP_SESSION_ACTIVE) {
+        session_write_close();
+    }
     header('Location: ' . $url);
     exit;
 }
@@ -498,8 +563,8 @@ function require_login(): array
 {
     $u = current_user();
     if (!$u) {
-        flash('Please sign in first.', 'warning');
-        redirect('index.php');
+        flash('Please sign in first (Admins: use the lock icon in the website footer).', 'warning');
+        redirect('index.php?login=cms');
     }
     return $u;
 }
@@ -509,7 +574,7 @@ function require_perm(string $perm): array
     $u = require_login();
     if (!has_perm($u, $perm)) {
         flash('You do not have permission for that action.', 'error');
-        redirect('index.php');
+        redirect('index.php?tab=' . (($u['role'] ?? '') === 'student' ? 'student_portal' : 'dashboard'));
     }
     return $u;
 }

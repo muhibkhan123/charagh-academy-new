@@ -4,6 +4,7 @@ declare(strict_types=1);
 require_once __DIR__ . '/db.php';
 ensure_schema();
 
+send_no_cache_headers();
 $user = require_login();
 $settings = get_settings();
 $pdo = db();

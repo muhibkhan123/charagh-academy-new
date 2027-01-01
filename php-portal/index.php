@@ -23,12 +23,20 @@ if (!in_array($loginMode, ['cms', 'admin'], true)) {
     $loginMode = '';
 }
 
-// Show public website by default when not logged in and no login screen requested
+$requestedTab = isset($_GET['tab']) && trim((string) $_GET['tab']) !== '';
+
+// Show public website only on root visit when not logged in and no login/tab requested
 if (!$needsSetup && !$user && $loginMode === '') {
+    if ($requestedTab) {
+        send_no_cache_headers();
+        flash('Your session expired or was not found. Please sign in again (Admins: use the lock icon in the website footer).', 'warning');
+        redirect('index.php?login=cms');
+    }
     require __DIR__ . '/website.php';
     exit;
 }
 
+send_no_cache_headers();
 if (!$needsSetup && !$user && $loginMode === 'admin') {
     header('X-Robots-Tag: noindex, nofollow');
 }

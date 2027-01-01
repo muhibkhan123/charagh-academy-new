@@ -236,6 +236,7 @@ function handle_post_action(): void
         }
         session_regenerate_id(true);
         $_SESSION['user_id'] = $newId;
+        $_SESSION['login_scope'] = 'admin';
         log_activity('Initial administrator account created.', 'success', $username);
         flash('Setup complete. Welcome to The Charagh Academy Portal!', 'success');
         redirect('index.php?tab=dashboard');
@@ -295,6 +296,7 @@ function handle_post_action(): void
         clear_failed_logins($username);
         session_regenerate_id(true);
         $_SESSION['user_id'] = (int) $user['id'];
+        $_SESSION['login_scope'] = $loginScope;
         log_activity('Signed into portal (' . $loginScope . ').', 'success', $user['username']);
         flash('Welcome back, ' . $user['name'] . '.', 'success');
         redirect('index.php?tab=' . ($role === 'student' ? 'student_portal' : 'dashboard'));
@@ -311,6 +313,17 @@ function handle_post_action(): void
             log_activity('Signed out of portal.', 'info');
         }
         $_SESSION = [];
+        if (ini_get('session.use_cookies')) {
+            $params = session_get_cookie_params();
+            setcookie(session_name(), '', [
+                'expires' => time() - 42000,
+                'path' => $params['path'] ?: '/',
+                'domain' => $params['domain'] ?: '',
+                'secure' => (bool) $params['secure'],
+                'httponly' => (bool) $params['httponly'],
+                'samesite' => $params['samesite'] ?: 'Lax',
+            ]);
+        }
         session_destroy();
         redirect('index.php');
     }
