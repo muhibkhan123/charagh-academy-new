@@ -199,9 +199,29 @@ function clear_failed_logins(string $username): void
         ->execute([login_attempt_key($username)]);
 }
 
+function apply_rate_key(): string
+{
+    $ip = (string) ($_SERVER['REMOTE_ADDR'] ?? 'local');
+    return hash('sha256', 'apply|' . $ip);
+}
+
+function is_apply_limited(): bool
+{
+    $cutoff = date('Y-m-d H:i:s', time() - 3600);
+    $stmt = db()->prepare('SELECT COUNT(*) FROM login_attempts WHERE attempt_key = ? AND attempted_at >= ?');
+    $stmt->execute([apply_rate_key(), $cutoff]);
+    return (int) $stmt->fetchColumn() >= 5;
+}
+
+function record_apply_attempt(): void
+{
+    db()->prepare('INSERT INTO login_attempts (attempt_key, attempted_at) VALUES (?, ?)')
+        ->execute([apply_rate_key(), date('Y-m-d H:i:s')]);
+}
+
 function get_pending_badges(array $user): array
 {
-    $badges = ['inquiries' => 0, 'attendance' => 0, 'fees' => 0, 'assignments' => 0];
+    $badges = ['inquiries' => 0, 'attendance' => 0, 'fees' => 0, 'assignments' => 0, 'tickets' => 0, 'library' => 0];
     if (($user['role'] ?? '') === 'student') {
         return $badges;
     }
@@ -222,6 +242,14 @@ function get_pending_badges(array $user): array
     }
     if (has_perm($user, 'assignmentsRead')) {
         $badges['assignments'] = (int) $pdo->query("SELECT COUNT(*) FROM submissions WHERE status = 'Submitted'")->fetchColumn();
+    }
+    try {
+        $badges['tickets'] = (int) $pdo->query("SELECT COUNT(*) FROM tickets WHERE status IN ('Open', 'In Progress')")->fetchColumn();
+        $ls = $pdo->prepare("SELECT COUNT(*) FROM library_issues WHERE status = 'Issued' AND due_date < ?");
+        $ls->execute([$today]);
+        $badges['library'] = (int) $ls->fetchColumn();
+    } catch (Throwable) {
+        // Ignore if tables not initialized yet
     }
     return $badges;
 }

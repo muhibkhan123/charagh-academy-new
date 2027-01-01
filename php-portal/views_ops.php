@@ -1053,9 +1053,14 @@ function render_reports(array $user): void
         <a href="index.php?export=csv&type=fees" class="card link-card"><strong>Fee Receipts CSV</strong><span class="muted xs">All collected payments</span></a>
       <?php endif; ?>
       <?php if (has_perm($user, 'viewRevenue')): ?>
-        <a href="index.php?export=csv&type=transactions" class="card link-card"><strong>Ledger CSV</strong><span class="muted xs">Income & expenses</span></a>
+        <a href="index.php?export=csv&type=transactions" class="card link-card"><strong>Ledger CSV</strong><span class="muted xs">Income &amp; expenses</span></a>
+        <a href="print.php?doc=pnl&month=<?= e(current_month()) ?>" target="_blank" rel="noopener" class="card link-card"><strong>Monthly P&amp;L Slip</strong><span class="muted xs">Print <?= e(date('M Y')) ?> profit &amp; loss</span></a>
+        <a href="print.php?doc=pnl&year=<?= e(date('Y')) ?>" target="_blank" rel="noopener" class="card link-card"><strong>Annual P&amp;L Report</strong><span class="muted xs">Print <?= e(date('Y')) ?> income statement</span></a>
       <?php endif; ?>
       <a href="index.php?export=csv&type=attendance" class="card link-card"><strong>Attendance CSV</strong><span class="muted xs">Daily attendance logs</span></a>
+      <a href="index.php?export=csv&type=library" class="card link-card"><strong>Library CSV</strong><span class="muted xs">Catalog &amp; availability</span></a>
+      <a href="index.php?export=csv&type=assets" class="card link-card"><strong>Assets CSV</strong><span class="muted xs">Lab inventory &amp; cost</span></a>
+      <a href="index.php?export=csv&type=tickets" class="card link-card"><strong>Helpdesk CSV</strong><span class="muted xs">Support ticket history</span></a>
       <?php if (has_perm($user, 'hrRead')): ?>
         <a href="index.php?export=csv&type=payroll" class="card link-card"><strong>Payroll CSV</strong><span class="muted xs">Staff salary records</span></a>
       <?php endif; ?>
@@ -1280,6 +1285,30 @@ function render_settings(array $user): void
           </form>
         </div>
       </div>
+
+      <div class="card">
+        <div class="row-between" style="flex-wrap:wrap;gap:10px;margin-bottom:10px">
+          <div>
+            <h2 style="margin:0">System Health &amp; Maintenance</h2>
+            <p class="muted xs" style="margin:2px 0 0">PHP <?= e(PHP_VERSION) ?> · Driver: <strong class="mono"><?= e(strtoupper((string) $pdo->getAttribute(PDO::ATTR_DRIVER_NAME))) ?></strong> · Public Links: <a href="apply.php" target="_blank" rel="noopener" class="link-sm">apply.php</a> · <a href="verify.php" target="_blank" rel="noopener" class="link-sm">verify.php</a></p>
+          </div>
+          <form method="post" class="inline" data-confirm="Prune rate-limit entries older than 7 days and audit logs older than 90 days?">
+            <?= csrf_field() ?>
+            <input type="hidden" name="action" value="prune_maintenance">
+            <button type="submit" class="btn btn-xs btn-outline">Clean Old Logs</button>
+          </form>
+        </div>
+        <div class="kpi-grid" style="grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:8px;margin:0">
+          <?php foreach (['students', 'inquiries', 'fee_payments', 'attendance', 'tests', 'tickets', 'library_books', 'assets', 'certificate_issues', 'audit_logs'] as $tblName):
+            $cnt = (int) $pdo->query("SELECT COUNT(*) FROM {$tblName}")->fetchColumn();
+          ?>
+            <div style="border:1px solid var(--border);border-radius:8px;padding:8px 10px">
+              <div class="xs muted mono"><?= e($tblName) ?></div>
+              <div style="font-size:17px;font-weight:800"><?= e($cnt) ?></div>
+            </div>
+          <?php endforeach; ?>
+        </div>
+      </div>
     <?php endif;
 }
 
@@ -1445,6 +1474,14 @@ function render_student_portal(array $user): void
     $certStmt->execute([$sid]);
     $myCerts = $certStmt->fetchAll();
 
+    $myBooksStmt = $pdo->prepare('SELECT li.*, lb.title FROM library_issues li JOIN library_books lb ON lb.id = li.book_id WHERE li.student_id = ? ORDER BY li.id DESC LIMIT 8');
+    $myBooksStmt->execute([$sid]);
+    $myBooks = $myBooksStmt->fetchAll();
+
+    $myTkStmt = $pdo->prepare('SELECT * FROM tickets WHERE student_id = ? ORDER BY id DESC LIMIT 8');
+    $myTkStmt->execute([$sid]);
+    $myTickets = $myTkStmt->fetchAll();
+
     $myPhoto = safe_photo_path($student['photo'] ?? '');
     ?>
     <div class="page-head">
@@ -1459,6 +1496,7 @@ function render_student_portal(array $user): void
       </div>
       <div class="head-actions">
         <a href="print.php?doc=idcard&id=<?= e($sid) ?>" target="_blank" rel="noopener" class="btn btn-outline">My ID Card</a>
+        <a href="print.php?doc=admit&id=<?= e($sid) ?>" target="_blank" rel="noopener" class="btn btn-outline">Admit Card</a>
         <a href="print.php?doc=statement&id=<?= e($sid) ?>" target="_blank" rel="noopener" class="btn btn-outline">Fee Statement</a>
         <a href="print.php?doc=transcript&id=<?= e($sid) ?>" target="_blank" rel="noopener" class="btn btn-outline">Transcript</a>
         <a href="print.php?doc=certificate&id=<?= e($sid) ?>" target="_blank" rel="noopener" class="btn btn-gold">Certificate</a>
@@ -1734,6 +1772,78 @@ function render_student_portal(array $user): void
               </div>
             <?php endforeach; ?>
           </div>
+        <?php endif; ?>
+      </div>
+    </div>
+
+    <div class="grid-2" id="tickets">
+      <div class="card">
+        <h2>Support Helpdesk</h2>
+        <form method="post" class="form-grid" style="margin:10px 0 14px">
+          <?= csrf_field() ?>
+          <input type="hidden" name="action" value="create_ticket">
+          <label class="span-2">Subject *<input type="text" name="subject" required placeholder="Need help with fees / schedule..."></label>
+          <label>Category
+            <select name="category">
+              <?php foreach (['Fee Query', 'Technical Issue', 'Schedule Change', 'Certificate', 'Complaint', 'General'] as $tc): ?>
+                <option value="<?= e($tc) ?>"><?= e($tc) ?></option>
+              <?php endforeach; ?>
+            </select>
+          </label>
+          <label class="span-full">Message *<textarea name="message" rows="2" required></textarea></label>
+          <div class="span-full row-end"><button type="submit" class="btn btn-gold btn-xs">Open Ticket</button></div>
+        </form>
+        <?php if ($myTickets): ?>
+          <div class="stack-sm">
+            <?php foreach ($myTickets as $tk):
+              $tmStmt = $pdo->prepare('SELECT * FROM ticket_messages WHERE ticket_id = ? ORDER BY id ASC');
+              $tmStmt->execute([(int) $tk['id']]);
+              $msgs = $tmStmt->fetchAll();
+            ?>
+              <details class="list-item">
+                <summary class="row-between" style="cursor:pointer;list-style:none">
+                  <span><strong class="mono xs"><?= e($tk['ticket_no']) ?></strong> · <?= e($tk['subject']) ?></span>
+                  <span class="tag <?= $tk['status'] === 'Resolved' ? 'tag-green' : ($tk['status'] === 'Open' ? 'tag-red' : 'tag-navy') ?>"><?= e($tk['status']) ?></span>
+                </summary>
+                <div class="stack-sm" style="margin-top:8px">
+                  <?php foreach ($msgs as $msg): ?>
+                    <div class="xs" style="padding:6px 8px;border-radius:6px;background:rgba(15,23,42,.04)">
+                      <strong><?= e($msg['sender_name']) ?></strong> (<?= e($msg['sent_at']) ?>): <?= e($msg['message']) ?>
+                    </div>
+                  <?php endforeach; ?>
+                  <?php if ($tk['status'] !== 'Closed'): ?>
+                    <form method="post" class="inline-adjust">
+                      <?= csrf_field() ?>
+                      <input type="hidden" name="action" value="reply_ticket">
+                      <input type="hidden" name="ticket_id" value="<?= e($tk['id']) ?>">
+                      <input type="text" name="message" required placeholder="Reply..." style="flex:1">
+                      <button type="submit" class="btn btn-xs btn-primary">Send</button>
+                    </form>
+                  <?php endif; ?>
+                </div>
+              </details>
+            <?php endforeach; ?>
+          </div>
+        <?php endif; ?>
+      </div>
+
+      <div class="card">
+        <h2>My Library Books</h2>
+        <?php if (!$myBooks): ?>
+          <p class="muted sm">You have no borrowed library books.</p>
+        <?php else: ?>
+          <table class="tbl">
+            <thead><tr><th>Book</th><th>Due Date</th><th>Status</th></tr></thead>
+            <tbody>
+              <?php foreach ($myBooks as $mb): ?>
+                <tr>
+                  <td><strong><?= e($mb['title']) ?></strong></td>
+                  <td class="mono xs"><?= e($mb['due_date']) ?></td>
+                  <td><span class="tag <?= $mb['status'] === 'Returned' ? 'tag-green' : ($mb['due_date'] < today_iso() ? 'tag-red' : 'tag-gold') ?>"><?= e($mb['status']) ?></span></td>
+                </tr>
+              <?php endforeach; ?>
+            </tbody>
+          </table>
         <?php endif; ?>
       </div>
     </div>

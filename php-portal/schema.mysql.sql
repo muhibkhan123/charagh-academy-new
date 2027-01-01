@@ -313,3 +313,71 @@ CREATE TABLE IF NOT EXISTS login_attempts (
   attempt_key VARCHAR(64) NOT NULL,
   attempted_at VARCHAR(30) NOT NULL
 ) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS tickets (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  ticket_no VARCHAR(40) NOT NULL UNIQUE,
+  student_id INT NOT NULL,
+  subject VARCHAR(200) NOT NULL,
+  category VARCHAR(60) NOT NULL DEFAULT 'General',
+  priority VARCHAR(20) NOT NULL DEFAULT 'Normal',
+  status VARCHAR(30) NOT NULL DEFAULT 'Open',
+  created_date VARCHAR(20) NOT NULL,
+  updated_at VARCHAR(30) NOT NULL
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS ticket_messages (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  ticket_id INT NOT NULL,
+  sender_name VARCHAR(120) NOT NULL,
+  sender_role VARCHAR(20) NOT NULL,
+  message TEXT NOT NULL,
+  sent_at VARCHAR(30) NOT NULL
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS library_books (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  title VARCHAR(200) NOT NULL,
+  author VARCHAR(140) DEFAULT '',
+  isbn VARCHAR(60) DEFAULT '',
+  category VARCHAR(80) NOT NULL DEFAULT 'General',
+  shelf VARCHAR(40) DEFAULT '',
+  total_copies INT NOT NULL DEFAULT 1,
+  available_copies INT NOT NULL DEFAULT 1,
+  created_date VARCHAR(20) NOT NULL
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS library_issues (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  book_id INT NOT NULL,
+  student_id INT NOT NULL,
+  issue_date VARCHAR(20) NOT NULL,
+  due_date VARCHAR(20) NOT NULL,
+  return_date VARCHAR(20) DEFAULT NULL,
+  late_fee DECIMAL(10,2) NOT NULL DEFAULT 0,
+  status VARCHAR(20) NOT NULL DEFAULT 'Issued',
+  issued_by VARCHAR(120) NOT NULL
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS assets (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  asset_tag VARCHAR(50) NOT NULL UNIQUE,
+  name VARCHAR(160) NOT NULL,
+  category VARCHAR(80) NOT NULL DEFAULT 'Electronics',
+  location VARCHAR(100) DEFAULT '',
+  condition_status VARCHAR(30) NOT NULL DEFAULT 'Good',
+  purchase_date VARCHAR(20) DEFAULT '',
+  cost DECIMAL(12,2) NOT NULL DEFAULT 0,
+  assigned_to VARCHAR(120) DEFAULT '',
+  notes TEXT
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS student_remarks (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  student_id INT NOT NULL,
+  remark_type VARCHAR(30) NOT NULL DEFAULT 'Note',
+  title VARCHAR(160) NOT NULL,
+  details TEXT,
+  remark_date VARCHAR(20) NOT NULL,
+  author VARCHAR(120) NOT NULL
+) ENGINE=InnoDB;

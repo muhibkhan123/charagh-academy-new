@@ -5,6 +5,7 @@ require_once __DIR__ . '/actions.php';
 require_once __DIR__ . '/views_main.php';
 require_once __DIR__ . '/views_ops.php';
 require_once __DIR__ . '/views_adv.php';
+require_once __DIR__ . '/views_ent.php';
 
 handle_ajax_get();
 handle_export_get();
@@ -39,6 +40,9 @@ if ($user) {
         if (has_perm($user, 'assignmentsRead')) $navItems[] = ['assignments', 'Assignments'];
         if (has_perm($user, 'assessmentsRead')) $navItems[] = ['assessments', 'Assessments'];
         if (has_perm($user, 'studentsRead')) $navItems[] = ['certificates', 'Certificates'];
+        $navItems[] = ['tickets', 'Helpdesk'];
+        $navItems[] = ['library', 'Library'];
+        $navItems[] = ['assets', 'Assets / Labs'];
         if (has_perm($user, 'noticesRead')) $navItems[] = ['calendar', 'Calendar'];
         if (has_perm($user, 'noticesRead')) $navItems[] = ['notices', 'Notice Board'];
         if (has_perm($user, 'reportsRead')) $navItems[] = ['reports', 'Reports'];
@@ -264,7 +268,11 @@ if ($user) {
         </label>
         <button type="submit" class="btn btn-primary" style="justify-content:center;padding:11px">Sign In</button>
       </form>
-      <p class="muted xs center" style="margin-top:14px">PHP 8+ Complete Edition · SQLite / MySQL PDO</p>
+      <p class="muted xs center" style="margin-top:14px">
+        <a href="apply.php" class="link-sm">Apply Online</a> &nbsp;·&nbsp;
+        <a href="verify.php" class="link-sm">Verify Certificate</a>
+      </p>
+      <p class="muted xs center" style="margin-top:6px">PHP 8+ Complete Edition · SQLite / MySQL PDO</p>
     </div>
   </div>
 <?php else: ?>
@@ -360,6 +368,13 @@ if ($user) {
               break;
           case 'certificates':
               if (has_perm($user, 'studentsRead')) render_certificates($user);
+              else echo '<div class="card muted">Permission required.</div>';
+              break;
+          case 'tickets': render_tickets($user); break;
+          case 'library': render_library($user); break;
+          case 'assets': render_assets($user); break;
+          case 'student_view':
+              if (has_perm($user, 'studentsRead')) render_student_view($user);
               else echo '<div class="card muted">Permission required.</div>';
               break;
           case 'calendar':

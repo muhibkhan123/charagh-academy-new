@@ -63,6 +63,26 @@ function handle_ajax_get(): void
                 ];
             }
         }
+        $lb = $pdo->prepare('SELECT id, title, author, available_copies FROM library_books WHERE title LIKE ? OR author LIKE ? OR isbn LIKE ? LIMIT 4');
+        $lb->execute([$like, $like, $like]);
+        foreach ($lb->fetchAll() as $r) {
+            $items[] = [
+                'group' => 'Library',
+                'label' => $r['title'],
+                'sub' => ($r['author'] ?: 'Book') . ' · ' . (int) $r['available_copies'] . ' avail.',
+                'url' => 'index.php?tab=library',
+            ];
+        }
+        $tk = $pdo->prepare('SELECT id, ticket_no, subject, status FROM tickets WHERE ticket_no LIKE ? OR subject LIKE ? ORDER BY id DESC LIMIT 4');
+        $tk->execute([$like, $like]);
+        foreach ($tk->fetchAll() as $r) {
+            $items[] = [
+                'group' => 'Ticket',
+                'label' => $r['ticket_no'] . ' — ' . $r['subject'],
+                'sub' => $r['status'],
+                'url' => 'index.php?tab=tickets&view=' . (int) $r['id'],
+            ];
+        }
     }
     echo json_encode(['items' => $items]);
     exit;
@@ -85,7 +105,9 @@ function handle_export_get(): void
             'installments', 'attendance', 'timetable', 'assignments', 'submissions',
             'study_materials', 'staff_profiles', 'staff_attendance', 'payroll_records',
             'recurring_expenses', 'mcq_bank', 'tests', 'test_results', 'transactions',
-            'notices', 'leave_requests', 'certificate_issues', 'calendar_events', 'audit_logs',
+            'notices', 'leave_requests', 'certificate_issues', 'calendar_events',
+            'tickets', 'ticket_messages', 'library_books', 'library_issues',
+            'assets', 'student_remarks', 'audit_logs',
         ];
         $payload = ['backupDate' => date('c')];
         foreach ($tables as $t) {
@@ -151,6 +173,27 @@ function handle_export_get(): void
                     $r['slip_no'], $r['pay_month'], $r['staff_name'], $r['designation'],
                     $r['base_salary'], $r['bonus'], $r['deductions'], $r['absent_days'],
                     $r['net_salary'], $r['status'], $r['paid_date'] ?? '',
+                ]));
+            }
+        } elseif ($type === 'library') {
+            fputcsv($out, ['ID', 'Title', 'Author', 'ISBN', 'Category', 'Shelf', 'Total Copies', 'Available']);
+            foreach (db()->query('SELECT * FROM library_books ORDER BY title ASC') as $b) {
+                fputcsv($out, array_map('csv_cell', [
+                    $b['id'], $b['title'], $b['author'], $b['isbn'], $b['category'], $b['shelf'], $b['total_copies'], $b['available_copies'],
+                ]));
+            }
+        } elseif ($type === 'assets') {
+            fputcsv($out, ['Asset Tag', 'Name', 'Category', 'Location', 'Condition', 'Purchase Date', 'Cost', 'Assigned To']);
+            foreach (db()->query('SELECT * FROM assets ORDER BY asset_tag ASC') as $a) {
+                fputcsv($out, array_map('csv_cell', [
+                    $a['asset_tag'], $a['name'], $a['category'], $a['location'], $a['condition_status'], $a['purchase_date'], $a['cost'], $a['assigned_to'],
+                ]));
+            }
+        } elseif ($type === 'tickets') {
+            fputcsv($out, ['Ticket No', 'Student ID', 'Subject', 'Category', 'Priority', 'Status', 'Created Date']);
+            foreach (db()->query('SELECT * FROM tickets ORDER BY id DESC') as $t) {
+                fputcsv($out, array_map('csv_cell', [
+                    $t['ticket_no'], $t['student_id'], $t['subject'], $t['category'], $t['priority'], $t['status'], $t['created_date'],
                 ]));
             }
         }
@@ -1125,6 +1168,12 @@ function handle_post_action(): void
             'leave_requests' => ['id', 'student_id', 'from_date', 'to_date', 'reason', 'status', 'reviewed_by', 'review_note', 'created_date'],
             'certificate_issues' => ['id', 'cert_no', 'student_id', 'student_name', 'fname', 'course', 'duration', 'grade', 'percentage', 'issue_date', 'issued_by', 'status'],
             'calendar_events' => ['id', 'event_date', 'title', 'event_type', 'course', 'description', 'created_by'],
+            'tickets' => ['id', 'ticket_no', 'student_id', 'subject', 'category', 'priority', 'status', 'created_date', 'updated_at'],
+            'ticket_messages' => ['id', 'ticket_id', 'sender_name', 'sender_role', 'message', 'sent_at'],
+            'library_books' => ['id', 'title', 'author', 'isbn', 'category', 'shelf', 'total_copies', 'available_copies', 'created_date'],
+            'library_issues' => ['id', 'book_id', 'student_id', 'issue_date', 'due_date', 'return_date', 'late_fee', 'status', 'issued_by'],
+            'assets' => ['id', 'asset_tag', 'name', 'category', 'location', 'condition_status', 'purchase_date', 'cost', 'assigned_to', 'notes'],
+            'student_remarks' => ['id', 'student_id', 'remark_type', 'title', 'details', 'remark_date', 'author'],
             'audit_logs' => ['id', 'action', 'actor', 'log_time', 'log_type'],
         ];
         $restoredTables = 0;
@@ -1393,6 +1442,268 @@ function handle_post_action(): void
         $pdo->prepare('DELETE FROM calendar_events WHERE id = ?')->execute([(int) ($_POST['id'] ?? 0)]);
         flash('Event removed.', 'info');
         redirect('index.php?tab=calendar');
+    }
+
+    // --- HELPDESK / SUPPORT TICKETS ---
+    if ($action === 'create_ticket') {
+        $isStudent = $user['role'] === 'student';
+        $sid = $isStudent ? (int) ($user['student_id'] ?? 0) : (int) ($_POST['student_id'] ?? 0);
+        $subject = trim((string) ($_POST['subject'] ?? ''));
+        $message = trim((string) ($_POST['message'] ?? ''));
+        $category = in_array($_POST['category'] ?? 'General', ['Fee Query', 'Technical Issue', 'Schedule Change', 'Certificate', 'Complaint', 'General'], true) ? $_POST['category'] : 'General';
+        $priority = in_array($_POST['priority'] ?? 'Normal', ['Low', 'Normal', 'High', 'Urgent'], true) ? $_POST['priority'] : 'Normal';
+        if ($sid <= 0 || $subject === '' || $message === '') {
+            flash('Please fill in subject and message.', 'warning');
+            redirect($isStudent ? 'index.php?tab=student_portal' : 'index.php?tab=tickets');
+        }
+        $now = date('Y-m-d H:i:s');
+        $ticketNo = 'TKT-' . date('ymd') . '-' . strtoupper(bin2hex(random_bytes(2)));
+        $pdo->beginTransaction();
+        try {
+            $pdo->prepare('INSERT INTO tickets (ticket_no, student_id, subject, category, priority, status, created_date, updated_at) VALUES (?,?,?,?,?,?,?,?)')
+                ->execute([$ticketNo, $sid, $subject, $category, $priority, 'Open', today_iso(), $now]);
+            $tid = (int) $pdo->lastInsertId();
+            $pdo->prepare('INSERT INTO ticket_messages (ticket_id, sender_name, sender_role, message, sent_at) VALUES (?,?,?,?,?)')
+                ->execute([$tid, $user['name'], $isStudent ? 'student' : 'staff', $message, $now]);
+            $pdo->commit();
+            log_activity("Opened support ticket {$ticketNo}: {$subject}", 'info');
+            flash("Support ticket {$ticketNo} created.", 'success');
+        } catch (Throwable) {
+            $pdo->rollBack();
+            flash('Could not create ticket.', 'error');
+        }
+        redirect($isStudent ? 'index.php?tab=student_portal#tickets' : 'index.php?tab=tickets');
+    }
+
+    if ($action === 'reply_ticket') {
+        $tid = (int) ($_POST['ticket_id'] ?? 0);
+        $message = trim((string) ($_POST['message'] ?? ''));
+        $isStudent = $user['role'] === 'student';
+        $tkStmt = $pdo->prepare('SELECT * FROM tickets WHERE id = ?');
+        $tkStmt->execute([$tid]);
+        $tk = $tkStmt->fetch();
+        if (!$tk || $message === '') {
+            flash('Ticket not found or empty message.', 'warning');
+            redirect($isStudent ? 'index.php?tab=student_portal' : 'index.php?tab=tickets');
+        }
+        if ($isStudent && (int) $tk['student_id'] !== (int) ($user['student_id'] ?? 0)) {
+            flash('Access denied.', 'error');
+            redirect('index.php?tab=student_portal');
+        }
+        $now = date('Y-m-d H:i:s');
+        $pdo->prepare('INSERT INTO ticket_messages (ticket_id, sender_name, sender_role, message, sent_at) VALUES (?,?,?,?,?)')
+            ->execute([$tid, $user['name'], $isStudent ? 'student' : 'staff', $message, $now]);
+        $nextStatus = $isStudent ? ($tk['status'] === 'Resolved' ? 'Open' : $tk['status']) : ($tk['status'] === 'Open' ? 'In Progress' : $tk['status']);
+        $pdo->prepare('UPDATE tickets SET status = ?, updated_at = ? WHERE id = ?')->execute([$nextStatus, $now, $tid]);
+        flash('Reply sent.', 'success');
+        redirect($isStudent ? 'index.php?tab=student_portal#tickets' : 'index.php?tab=tickets&view=' . $tid);
+    }
+
+    if ($action === 'update_ticket_status' && $user['role'] !== 'student') {
+        $tid = (int) ($_POST['ticket_id'] ?? 0);
+        $st = in_array($_POST['status'] ?? 'Open', ['Open', 'In Progress', 'Resolved', 'Closed'], true) ? $_POST['status'] : 'Open';
+        $pdo->prepare('UPDATE tickets SET status = ?, updated_at = ? WHERE id = ?')->execute([$st, date('Y-m-d H:i:s'), $tid]);
+        flash("Ticket status updated to {$st}.", 'info');
+        redirect('index.php?tab=tickets&view=' . $tid);
+    }
+
+    // --- LIBRARY MANAGEMENT ---
+    if ($action === 'save_book' && $user['role'] !== 'student') {
+        $id = (int) ($_POST['id'] ?? 0);
+        $title = trim((string) ($_POST['title'] ?? ''));
+        $author = trim((string) ($_POST['author'] ?? ''));
+        $isbn = trim((string) ($_POST['isbn'] ?? ''));
+        $category = trim((string) ($_POST['category'] ?? 'General'));
+        $shelf = trim((string) ($_POST['shelf'] ?? ''));
+        $copies = max(1, (int) ($_POST['total_copies'] ?? 1));
+        if ($title === '') {
+            flash('Book title is required.', 'warning');
+            redirect('index.php?tab=library');
+        }
+        if ($id > 0) {
+            $old = $pdo->prepare('SELECT total_copies, available_copies FROM library_books WHERE id = ?');
+            $old->execute([$id]);
+            $prev = $old->fetch();
+            $diff = $prev ? ($copies - (int) $prev['total_copies']) : 0;
+            $newAvail = max(0, ($prev ? (int) $prev['available_copies'] : $copies) + $diff);
+            $pdo->prepare('UPDATE library_books SET title=?, author=?, isbn=?, category=?, shelf=?, total_copies=?, available_copies=? WHERE id=?')
+                ->execute([$title, $author, $isbn, $category, $shelf, $copies, $newAvail, $id]);
+            flash('Book updated.', 'success');
+        } else {
+            $pdo->prepare('INSERT INTO library_books (title, author, isbn, category, shelf, total_copies, available_copies, created_date) VALUES (?,?,?,?,?,?,?,?)')
+                ->execute([$title, $author, $isbn, $category, $shelf, $copies, $copies, today_iso()]);
+            flash("Added \"{$title}\" to library catalog.", 'success');
+        }
+        redirect('index.php?tab=library');
+    }
+
+    if ($action === 'delete_book' && $user['role'] !== 'student') {
+        $id = (int) ($_POST['id'] ?? 0);
+        $active = $pdo->prepare("SELECT COUNT(*) FROM library_issues WHERE book_id = ? AND status = 'Issued'");
+        $active->execute([$id]);
+        if ((int) $active->fetchColumn() > 0) {
+            flash('Cannot delete a book with active issued copies.', 'warning');
+        } else {
+            $pdo->prepare('DELETE FROM library_books WHERE id = ?')->execute([$id]);
+            flash('Book removed from catalog.', 'info');
+        }
+        redirect('index.php?tab=library');
+    }
+
+    if ($action === 'issue_book' && $user['role'] !== 'student') {
+        $bookId = (int) ($_POST['book_id'] ?? 0);
+        $sid = (int) ($_POST['student_id'] ?? 0);
+        $due = preg_match('/^\d{4}-\d{2}-\d{2}$/', (string) ($_POST['due_date'] ?? '')) ? (string) $_POST['due_date'] : date('Y-m-d', strtotime('+14 days'));
+        $pdo->beginTransaction();
+        try {
+            $bk = $pdo->prepare('SELECT * FROM library_books WHERE id = ?');
+            $bk->execute([$bookId]);
+            $book = $bk->fetch();
+            if (!$book || (int) $book['available_copies'] < 1) {
+                $pdo->rollBack();
+                flash('No copies currently available for this book.', 'warning');
+                redirect('index.php?tab=library&sub=issues');
+            }
+            $pdo->prepare('UPDATE library_books SET available_copies = available_copies - 1 WHERE id = ?')->execute([$bookId]);
+            $pdo->prepare('INSERT INTO library_issues (book_id, student_id, issue_date, due_date, status, issued_by) VALUES (?,?,?,?,?,?)')
+                ->execute([$bookId, $sid, today_iso(), $due, 'Issued', $user['name']]);
+            $pdo->commit();
+            log_activity("Issued book \"{$book['title']}\" to student #{$sid}", 'info');
+            flash("Issued \"{$book['title']}\" successfully.", 'success');
+        } catch (Throwable) {
+            $pdo->rollBack();
+            flash('Could not issue book.', 'error');
+        }
+        redirect('index.php?tab=library&sub=issues');
+    }
+
+    if ($action === 'return_book' && $user['role'] !== 'student') {
+        $issueId = (int) ($_POST['issue_id'] ?? 0);
+        $finePerDay = max(0.0, (float) ($_POST['fine_per_day'] ?? 20));
+        $recordIncome = !empty($_POST['record_income']);
+        $pdo->beginTransaction();
+        try {
+            $st = $pdo->prepare("SELECT li.*, lb.title FROM library_issues li JOIN library_books lb ON lb.id = li.book_id WHERE li.id = ? AND li.status = 'Issued'");
+            $st->execute([$issueId]);
+            $li = $st->fetch();
+            if ($li) {
+                $daysLate = max(0, (int) floor((strtotime(today_iso()) - strtotime((string) $li['due_date'])) / 86400));
+                $lateFee = $daysLate * $finePerDay;
+                $pdo->prepare("UPDATE library_issues SET status = 'Returned', return_date = ?, late_fee = ? WHERE id = ?")
+                    ->execute([today_iso(), $lateFee, $issueId]);
+                $pdo->prepare('UPDATE library_books SET available_copies = available_copies + 1 WHERE id = ?')->execute([(int) $li['book_id']]);
+                if ($recordIncome && $lateFee > 0) {
+                    $pdo->prepare('INSERT INTO transactions (tx_type, amount, category, description, tx_date, reference_receipt) VALUES (?,?,?,?,?,?)')
+                        ->execute(['income', $lateFee, 'Library Fine', "Late fee for \"{$li['title']}\" ({$daysLate}d late)", today_iso(), "LIB-{$issueId}"]);
+                }
+                $pdo->commit();
+                flash("Book returned." . ($lateFee > 0 ? " Late fee: " . fmt_rs($lateFee) : ''), 'success');
+            } else {
+                $pdo->rollBack();
+            }
+        } catch (Throwable) {
+            $pdo->rollBack();
+            flash('Could not return book.', 'error');
+        }
+        redirect('index.php?tab=library&sub=issues');
+    }
+
+    // --- ASSETS / LAB INVENTORY ---
+    if ($action === 'save_asset' && $user['role'] !== 'student') {
+        $id = (int) ($_POST['id'] ?? 0);
+        $tag = strtoupper(trim((string) ($_POST['asset_tag'] ?? '')));
+        $name = trim((string) ($_POST['name'] ?? ''));
+        $cat = trim((string) ($_POST['category'] ?? 'Electronics'));
+        $loc = trim((string) ($_POST['location'] ?? ''));
+        $cond = in_array($_POST['condition_status'] ?? 'Good', ['Good', 'Needs Repair', 'Damaged', 'Retired'], true) ? $_POST['condition_status'] : 'Good';
+        $pDate = trim((string) ($_POST['purchase_date'] ?? ''));
+        $cost = max(0.0, (float) ($_POST['cost'] ?? 0));
+        $assigned = trim((string) ($_POST['assigned_to'] ?? ''));
+        $notes = trim((string) ($_POST['notes'] ?? ''));
+        if ($tag === '' || $name === '') {
+            flash('Asset tag and name are required.', 'warning');
+            redirect('index.php?tab=assets');
+        }
+        try {
+            if ($id > 0) {
+                $pdo->prepare('UPDATE assets SET asset_tag=?, name=?, category=?, location=?, condition_status=?, purchase_date=?, cost=?, assigned_to=?, notes=? WHERE id=?')
+                    ->execute([$tag, $name, $cat, $loc, $cond, $pDate, $cost, $assigned, $notes, $id]);
+                flash("Asset {$tag} updated.", 'success');
+            } else {
+                $pdo->prepare('INSERT INTO assets (asset_tag, name, category, location, condition_status, purchase_date, cost, assigned_to, notes) VALUES (?,?,?,?,?,?,?,?,?)')
+                    ->execute([$tag, $name, $cat, $loc, $cond, $pDate, $cost, $assigned, $notes]);
+                flash("Asset {$tag} added.", 'success');
+            }
+        } catch (Throwable) {
+            flash('Asset tag must be unique.', 'error');
+        }
+        redirect('index.php?tab=assets');
+    }
+
+    if ($action === 'delete_asset' && $user['role'] !== 'student') {
+        $pdo->prepare('DELETE FROM assets WHERE id = ?')->execute([(int) ($_POST['id'] ?? 0)]);
+        flash('Asset deleted.', 'info');
+        redirect('index.php?tab=assets');
+    }
+
+    // --- STUDENT REMARKS / ACHIEVEMENTS / WARNINGS ---
+    if ($action === 'save_student_remark' && $user['role'] !== 'student') {
+        require_perm('studentsWrite');
+        $sid = (int) ($_POST['student_id'] ?? 0);
+        $rType = in_array($_POST['remark_type'] ?? 'Note', ['Achievement', 'Warning', 'Parent Call', 'Note'], true) ? $_POST['remark_type'] : 'Note';
+        $title = trim((string) ($_POST['title'] ?? ''));
+        $details = trim((string) ($_POST['details'] ?? ''));
+        if ($sid > 0 && $title !== '') {
+            $pdo->prepare('INSERT INTO student_remarks (student_id, remark_type, title, details, remark_date, author) VALUES (?,?,?,?,?,?)')
+                ->execute([$sid, $rType, $title, $details, today_iso(), $user['name']]);
+            log_activity("Logged {$rType} remark for student #{$sid}: {$title}", 'info');
+            flash('Student remark saved.', 'success');
+        }
+        redirect('index.php?tab=student_view&id=' . $sid);
+    }
+
+    if ($action === 'delete_student_remark' && $user['role'] !== 'student') {
+        require_perm('studentsWrite');
+        $sid = (int) ($_POST['student_id'] ?? 0);
+        $pdo->prepare('DELETE FROM student_remarks WHERE id = ?')->execute([(int) ($_POST['id'] ?? 0)]);
+        flash('Remark deleted.', 'info');
+        redirect('index.php?tab=student_view&id=' . $sid);
+    }
+
+    // --- BATCH PROMOTION / GRADUATION ---
+    if ($action === 'bulk_promote_students') {
+        require_perm('studentsWrite');
+        $fromCourse = trim((string) ($_POST['from_course'] ?? ''));
+        $newStatus = in_array($_POST['new_status'] ?? 'Completed', ['Completed', 'Active', 'Suspended'], true) ? $_POST['new_status'] : 'Completed';
+        $newBatch = trim((string) ($_POST['new_batch'] ?? ''));
+        if ($fromCourse === '') {
+            flash('Please select a source course.', 'warning');
+            redirect('index.php?tab=students');
+        }
+        if ($newBatch !== '' && in_array($newBatch, ['Morning', 'Afternoon', 'Evening', 'Weekend'], true)) {
+            $st = $pdo->prepare("UPDATE students SET status = ?, batch = ? WHERE category = ? AND status = 'Active'");
+            $st->execute([$newStatus, $newBatch, $fromCourse]);
+        } else {
+            $st = $pdo->prepare("UPDATE students SET status = ? WHERE category = ? AND status = 'Active'");
+            $st->execute([$newStatus, $fromCourse]);
+        }
+        $affected = $st->rowCount();
+        log_activity("Batch updated {$affected} active student(s) in {$fromCourse} to {$newStatus}.", 'warning');
+        flash("Updated {$affected} active student(s) in {$fromCourse} to status \"{$newStatus}\".", 'success');
+        redirect('index.php?tab=students');
+    }
+
+    // --- DATABASE MAINTENANCE (Super Admin only) ---
+    if ($action === 'prune_maintenance' && $user['role'] === 'super_admin') {
+        $oldLogin = date('Y-m-d H:i:s', time() - 7 * 86400);
+        $oldAudit = date('Y-m-d H:i:s', time() - 90 * 86400);
+        $s1 = $pdo->prepare('DELETE FROM login_attempts WHERE attempted_at < ?');
+        $s1->execute([$oldLogin]);
+        $s2 = $pdo->prepare('DELETE FROM audit_logs WHERE log_time < ?');
+        $s2->execute([$oldAudit]);
+        log_activity("Maintenance pruned {$s1->rowCount()} rate-limit rows & {$s2->rowCount()} old audit logs.", 'info');
+        flash("Database cleaned: removed {$s1->rowCount()} old rate-limit rows and {$s2->rowCount()} logs older than 90 days.", 'success');
+        redirect('index.php?tab=settings&sub=backup');
     }
 
     flash('Action completed.', 'info');

@@ -7,7 +7,7 @@ ensure_schema();
 $user = require_login();
 $settings = get_settings();
 $pdo = db();
-$doc = preg_replace('/[^a-z]/', '', strtolower((string) ($_GET['doc'] ?? '')));
+$doc = preg_replace('/[^a-z_]/', '', strtolower((string) ($_GET['doc'] ?? '')));
 $id = (int) ($_GET['id'] ?? 0);
 
 // Authorization helper for student ownership
@@ -463,6 +463,168 @@ if ($doc === 'receipt') {
         </tbody>
       </table>
       <div class="sig-row"><div>Instructor Signature</div><div>Academic Coordinator</div></div>
+    </div>
+    <?php $bodyHtml = ob_get_clean();
+} elseif ($doc === 'pnl') {
+    if ($isStudent) {
+        http_response_code(403);
+        exit('Access denied.');
+    }
+    require_perm('viewRevenue');
+    $month = preg_match('/^\d{4}-\d{2}$/', (string) ($_GET['month'] ?? '')) ? (string) $_GET['month'] : '';
+    $year = preg_match('/^\d{4}$/', (string) ($_GET['year'] ?? '')) ? (string) $_GET['year'] : date('Y');
+    $prefix = $month !== '' ? $month : $year;
+    $label = $month !== '' ? date('F Y', strtotime($month . '-01')) : "Annual {$year}";
+
+    $inStmt = $pdo->prepare("SELECT category, SUM(amount) AS total FROM transactions WHERE tx_type = 'income' AND tx_date LIKE ? GROUP BY category ORDER BY SUM(amount) DESC");
+    $inStmt->execute([$prefix . '%']);
+    $incRows = $inStmt->fetchAll();
+
+    $exStmt = $pdo->prepare("SELECT category, SUM(amount) AS total FROM transactions WHERE tx_type = 'expense' AND tx_date LIKE ? GROUP BY category ORDER BY SUM(amount) DESC");
+    $exStmt->execute([$prefix . '%']);
+    $expRows = $exStmt->fetchAll();
+
+    $totalIn = array_sum(array_map(static fn($r) => (float) $r['total'], $incRows));
+    $totalEx = array_sum(array_map(static fn($r) => (float) $r['total'], $expRows));
+    $net = $totalIn - $totalEx;
+    $margin = $totalIn > 0 ? round(($net / $totalIn) * 100, 1) : 0;
+    $title = "Profit & Loss Statement — {$label}";
+    ob_start(); ?>
+    <div class="doc-box">
+      <div class="doc-header">
+        <img src="<?= e($settings['logo']) ?>" alt="" class="logo">
+        <div>
+          <h1><?= e($settings['name']) ?></h1>
+          <p>Income Statement (Profit &amp; Loss) · <?= e($label) ?></p>
+        </div>
+        <div class="badge">P&amp;L REPORT</div>
+      </div>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:18px">
+        <div>
+          <h3 style="margin:0 0 6px;color:#047857;font-size:13px">Revenue / Income</h3>
+          <table class="tbl">
+            <thead><tr><th>Category</th><th class="num">Amount</th></tr></thead>
+            <tbody>
+              <?php if (!$incRows): ?><tr><td colspan="2">No income recorded.</td></tr>
+              <?php else: foreach ($incRows as $r): ?>
+                <tr><td><?= e($r['category']) ?></td><td class="num"><?= e(fmt_rs($r['total'])) ?></td></tr>
+              <?php endforeach; endif; ?>
+              <tr><td><strong>Total Income</strong></td><td class="num"><strong style="color:#047857"><?= e(fmt_rs($totalIn)) ?></strong></td></tr>
+            </tbody>
+          </table>
+        </div>
+        <div>
+          <h3 style="margin:0 0 6px;color:#b91c1c;font-size:13px">Operating Expenses</h3>
+          <table class="tbl">
+            <thead><tr><th>Category</th><th class="num">Amount</th></tr></thead>
+            <tbody>
+              <?php if (!$expRows): ?><tr><td colspan="2">No expenses recorded.</td></tr>
+              <?php else: foreach ($expRows as $r): ?>
+                <tr><td><?= e($r['category']) ?></td><td class="num"><?= e(fmt_rs($r['total'])) ?></td></tr>
+              <?php endforeach; endif; ?>
+              <tr><td><strong>Total Expenses</strong></td><td class="num"><strong style="color:#b91c1c"><?= e(fmt_rs($totalEx)) ?></strong></td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+      <div class="meta-grid" style="margin-top:20px;grid-template-columns:1fr 1fr 1fr">
+        <div><span>Net Profit / Loss:</span><br><strong style="font-size:18px;color:<?= $net >= 0 ? '#047857' : '#b91c1c' ?>"><?= e(fmt_rs($net)) ?></strong></div>
+        <div><span>Profit Margin:</span><br><strong style="font-size:18px"><?= e($margin) ?>%</strong></div>
+        <div><span>Report Generated:</span><br><strong><?= e(today_iso()) ?></strong></div>
+      </div>
+      <div class="sig-row"><div>Prepared By (Accounts)</div><div>Approved By (Director)</div></div>
+    </div>
+    <?php $bodyHtml = ob_get_clean();
+} elseif ($doc === 'admit') {
+    if ($isStudent && $id !== $ownStudentId) {
+        http_response_code(403);
+        exit('Access denied.');
+    }
+    $stmt = $pdo->prepare('SELECT * FROM students WHERE id = ?');
+    $stmt->execute([$id]);
+    $s = $stmt->fetch();
+    if (!$s) exit('Student not found.');
+    $photo = safe_photo_path($s['photo'] ?? '');
+    $arr = student_arrears($s);
+    $evStmt = $pdo->prepare("SELECT * FROM calendar_events WHERE event_type = 'Exam' AND event_date >= ? AND (course = '' OR course = ?) ORDER BY event_date ASC LIMIT 6");
+    $evStmt->execute([today_iso(), (string) $s['category']]);
+    $exams = $evStmt->fetchAll();
+    $title = 'Exam Admit Card #' . $s['id'];
+    ob_start(); ?>
+    <div class="doc-box">
+      <div class="doc-header">
+        <img src="<?= e($settings['logo']) ?>" alt="" class="logo">
+        <div>
+          <h1><?= e($settings['name']) ?></h1>
+          <p><?= e($settings['tagline']) ?> · <?= e($settings['address']) ?></p>
+        </div>
+        <div class="badge">ADMIT CARD</div>
+      </div>
+      <div style="display:flex;gap:18px;align-items:center;margin-bottom:16px">
+        <?php if ($photo !== ''): ?>
+          <img src="<?= e($photo) ?>" alt="" style="width:88px;height:88px;border-radius:10px;object-fit:cover;border:2px solid #0b3b60">
+        <?php endif; ?>
+        <div class="meta-grid" style="flex:1;margin:0">
+          <div><span>Roll / Reg No:</span> <strong class="mono">TCA-<?= e(str_pad((string) $s['id'], 4, '0', STR_PAD_LEFT)) ?></strong></div>
+          <div><span>Batch:</span> <strong><?= e($s['batch']) ?></strong></div>
+          <div><span>Candidate Name:</span> <strong><?= e($s['name']) ?></strong></div>
+          <div><span>Guardian:</span> <strong><?= e($s['fname']) ?></strong></div>
+          <div><span>Course:</span> <strong><?= e($s['category']) ?></strong></div>
+          <div><span>Fee Clearance:</span> <strong style="color:<?= $arr <= 0 ? '#047857' : '#b91c1c' ?>"><?= $arr <= 0 ? 'CLEARED' : 'PENDING (' . e(fmt_rs($arr)) . ')' ?></strong></div>
+        </div>
+      </div>
+      <h3 style="margin:12px 0 6px;font-size:13px">Scheduled Exam Dates</h3>
+      <table class="tbl">
+        <thead><tr><th>Date</th><th>Examination / Paper</th><th>Remarks</th></tr></thead>
+        <tbody>
+          <?php if (!$exams): ?>
+            <tr><td colspan="3">Please follow the examination schedule announced on the campus notice board.</td></tr>
+          <?php else: foreach ($exams as $ex): ?>
+            <tr><td class="mono"><?= e($ex['event_date']) ?></td><td><strong><?= e($ex['title']) ?></strong></td><td><?= e($ex['description']) ?></td></tr>
+          <?php endforeach; endif; ?>
+        </tbody>
+      </table>
+      <p style="font-size:11.5px;color:#475569;margin-top:14px">Instructions: Bring this Admit Card and Student ID Card to the examination hall 15 minutes before start time. Mobile phones are strictly prohibited.</p>
+      <div class="sig-row"><div>Candidate Signature</div><div>Controller of Examinations</div></div>
+    </div>
+    <?php $bodyHtml = ob_get_clean();
+} elseif ($doc === 'batch_idcards') {
+    if ($isStudent) {
+        http_response_code(403);
+        exit('Access denied.');
+    }
+    require_perm('studentsRead');
+    $course = trim((string) ($_GET['course'] ?? ''));
+    $sql = "SELECT * FROM students WHERE status = 'Active'";
+    $params = [];
+    if ($course !== '') { $sql .= ' AND category = ?'; $params[] = $course; }
+    $sql .= ' ORDER BY category, name ASC LIMIT 40';
+    $st = $pdo->prepare($sql);
+    $st->execute($params);
+    $list = $st->fetchAll();
+    $title = 'Batch ID Cards — ' . ($course !== '' ? $course : 'All Active');
+    ob_start(); ?>
+    <div style="max-width:820px;margin:0 auto;display:grid;grid-template-columns:repeat(2,1fr);gap:14px">
+      <?php foreach ($list as $s): $photo = safe_photo_path($s['photo'] ?? ''); ?>
+        <div class="id-card" style="width:100%;margin:0;page-break-inside:avoid">
+          <div class="id-top" style="padding:10px 12px">
+            <img src="<?= e($settings['logo']) ?>" alt="" class="id-logo" style="width:36px;height:36px">
+            <div><div class="id-brand" style="font-size:13px"><?= e($settings['name']) ?></div><div class="id-tag">OFFICIAL STUDENT CARD</div></div>
+          </div>
+          <div class="id-body" style="padding:12px;display:flex;gap:12px;align-items:center">
+            <?php if ($photo !== ''): ?>
+              <img src="<?= e($photo) ?>" alt="" style="width:62px;height:62px;border-radius:8px;object-fit:cover;border:2px solid #c8961e;flex-shrink:0">
+            <?php endif; ?>
+            <div style="min-width:0;font-size:11.5px">
+              <div style="font-size:15px;font-weight:800;color:#082740"><?= e($s['name']) ?></div>
+              <div style="color:#c8961e;font-weight:700;margin-bottom:4px"><?= e($s['category']) ?> · <?= e($s['batch']) ?></div>
+              <div><strong>ID:</strong> TCA-<?= e(str_pad((string) $s['id'], 4, '0', STR_PAD_LEFT)) ?> · <strong>Ph:</strong> <?= e($s['phone']) ?></div>
+              <div><strong>Guardian:</strong> <?= e($s['fname']) ?></div>
+            </div>
+          </div>
+          <div class="id-foot" style="font-size:10px;padding:6px"><?= e($settings['address']) ?> · <?= e($settings['mobile']) ?></div>
+        </div>
+      <?php endforeach; ?>
     </div>
     <?php $bodyHtml = ob_get_clean();
 } else {

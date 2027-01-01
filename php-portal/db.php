@@ -292,6 +292,68 @@ function ensure_schema(): void
             attempt_key VARCHAR(64) NOT NULL,
             attempted_at VARCHAR(30) NOT NULL
         )",
+        "CREATE TABLE IF NOT EXISTS tickets (
+            id {$autoInc},
+            ticket_no VARCHAR(40) NOT NULL UNIQUE,
+            student_id INT NOT NULL,
+            subject VARCHAR(200) NOT NULL,
+            category VARCHAR(60) NOT NULL DEFAULT 'General',
+            priority VARCHAR(20) NOT NULL DEFAULT 'Normal',
+            status VARCHAR(30) NOT NULL DEFAULT 'Open',
+            created_date VARCHAR(20) NOT NULL,
+            updated_at VARCHAR(30) NOT NULL
+        )",
+        "CREATE TABLE IF NOT EXISTS ticket_messages (
+            id {$autoInc},
+            ticket_id INT NOT NULL,
+            sender_name VARCHAR(120) NOT NULL,
+            sender_role VARCHAR(20) NOT NULL,
+            message TEXT NOT NULL,
+            sent_at VARCHAR(30) NOT NULL
+        )",
+        "CREATE TABLE IF NOT EXISTS library_books (
+            id {$autoInc},
+            title VARCHAR(200) NOT NULL,
+            author VARCHAR(140) DEFAULT '',
+            isbn VARCHAR(60) DEFAULT '',
+            category VARCHAR(80) NOT NULL DEFAULT 'General',
+            shelf VARCHAR(40) DEFAULT '',
+            total_copies INT NOT NULL DEFAULT 1,
+            available_copies INT NOT NULL DEFAULT 1,
+            created_date VARCHAR(20) NOT NULL
+        )",
+        "CREATE TABLE IF NOT EXISTS library_issues (
+            id {$autoInc},
+            book_id INT NOT NULL,
+            student_id INT NOT NULL,
+            issue_date VARCHAR(20) NOT NULL,
+            due_date VARCHAR(20) NOT NULL,
+            return_date VARCHAR(20) DEFAULT NULL,
+            late_fee DECIMAL(10,2) NOT NULL DEFAULT 0,
+            status VARCHAR(20) NOT NULL DEFAULT 'Issued',
+            issued_by VARCHAR(120) NOT NULL
+        )",
+        "CREATE TABLE IF NOT EXISTS assets (
+            id {$autoInc},
+            asset_tag VARCHAR(50) NOT NULL UNIQUE,
+            name VARCHAR(160) NOT NULL,
+            category VARCHAR(80) NOT NULL DEFAULT 'Electronics',
+            location VARCHAR(100) DEFAULT '',
+            condition_status VARCHAR(30) NOT NULL DEFAULT 'Good',
+            purchase_date VARCHAR(20) DEFAULT '',
+            cost DECIMAL(12,2) NOT NULL DEFAULT 0,
+            assigned_to VARCHAR(120) DEFAULT '',
+            notes TEXT DEFAULT ''
+        )",
+        "CREATE TABLE IF NOT EXISTS student_remarks (
+            id {$autoInc},
+            student_id INT NOT NULL,
+            remark_type VARCHAR(30) NOT NULL DEFAULT 'Note',
+            title VARCHAR(160) NOT NULL,
+            details TEXT DEFAULT '',
+            remark_date VARCHAR(20) NOT NULL,
+            author VARCHAR(120) NOT NULL
+        )",
     ];
 
     foreach ($queries as $sql) {
@@ -436,5 +498,18 @@ function seed_sample_data(): void
         ];
         $ts = $pdo->prepare('INSERT INTO tests (title, category, start_date, end_date, time_per_question, is_published, enforce_window, shuffle_questions, speech_max_marks, questions_json) VALUES (?, ?, ?, ?, 60, 1, 0, 1, 10, ?)');
         $ts->execute(['Computer Fundamentals Quiz 1', 'Computer Science', $today, date('Y-m-d', strtotime('+30 days')), json_encode($tQs)]);
+    }
+
+    if ((int) $pdo->query('SELECT COUNT(*) FROM library_books')->fetchColumn() === 0) {
+        $lb = $pdo->prepare('INSERT INTO library_books (title, author, isbn, category, shelf, total_copies, available_copies, created_date) VALUES (?,?,?,?,?,?,?,?)');
+        $lb->execute(['English Grammar in Use', 'Raymond Murphy', '978-1108457651', 'English Language', 'A-1', 5, 5, $today]);
+        $lb->execute(['HTML, CSS & JS Complete Guide', 'Jon Duckett', '978-1118907443', 'Computer Science', 'B-2', 3, 3, $today]);
+        $lb->execute(['The Non-Designer Design Book', 'Robin Williams', '978-0133966152', 'Graphic Design', 'C-1', 2, 2, $today]);
+    }
+
+    if ((int) $pdo->query('SELECT COUNT(*) FROM assets')->fetchColumn() === 0) {
+        $as = $pdo->prepare('INSERT INTO assets (asset_tag, name, category, location, condition_status, purchase_date, cost, assigned_to, notes) VALUES (?,?,?,?,?,?,?,?,?)');
+        $as->execute(['TCA-PC-001', 'Desktop Workstation Core i5', 'Electronics', 'Lab 1', 'Good', $today, 65000, 'Sir Kamran', '16GB RAM, 512GB SSD']);
+        $as->execute(['TCA-PRJ-001', 'HD Multimedia Projector', 'Electronics', 'Room A', 'Good', $today, 48000, 'Ms. Sana', 'Ceiling mounted']);
     }
 }

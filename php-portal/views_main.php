@@ -445,6 +445,9 @@ function render_inquiries(array $user): void
         <h1>Admissions & Inquiries</h1>
         <p class="muted">Track prospective students, follow up via WhatsApp, and convert leads in one click</p>
       </div>
+      <div class="head-actions">
+        <a href="apply.php" target="_blank" rel="noopener" class="btn btn-gold">Open Online Form</a>
+      </div>
     </div>
 
     <?php if (has_perm($user, 'inquiriesWrite')): ?>
@@ -604,12 +607,44 @@ function render_students(array $user): void
         <p class="muted"><?= e(count($students)) ?> student record(s) matched</p>
       </div>
       <div class="head-actions">
+        <a href="print.php?doc=batch_idcards&course=<?= e(rawurlencode($courseFilter)) ?>" target="_blank" rel="noopener" class="btn btn-outline">Print Batch IDs</a>
         <a href="index.php?export=csv&type=students_template" class="btn btn-outline">CSV Template</a>
         <a href="index.php?export=csv&type=students" class="btn btn-outline">Export CSV</a>
       </div>
     </div>
 
     <?php if (has_perm($user, 'studentsWrite')): ?>
+      <details class="card collapsible">
+        <summary>⇄ Batch Graduate / Promote Course Students</summary>
+        <form method="post" class="form-grid" style="margin-top:12px" data-confirm="Update status/batch for all active students in the selected course?">
+          <?= csrf_field() ?>
+          <input type="hidden" name="action" value="bulk_promote_students">
+          <label>Source Course *
+            <select name="from_course" required>
+              <?php foreach ($courses as $c): ?>
+                <option value="<?= e($c['name']) ?>"><?= e($c['name']) ?></option>
+              <?php endforeach; ?>
+            </select>
+          </label>
+          <label>New Status
+            <select name="new_status">
+              <option value="Completed">Completed (Graduate)</option>
+              <option value="Active">Active (Batch Transfer)</option>
+              <option value="Suspended">Suspended</option>
+            </select>
+          </label>
+          <label>New Batch (optional)
+            <select name="new_batch">
+              <option value="">Keep current batch</option>
+              <?php foreach (['Morning', 'Afternoon', 'Evening', 'Weekend'] as $b): ?>
+                <option value="<?= e($b) ?>"><?= e($b) ?></option>
+              <?php endforeach; ?>
+            </select>
+          </label>
+          <div class="span-full row-end"><button type="submit" class="btn btn-gold">Apply Batch Update</button></div>
+        </form>
+      </details>
+
       <details class="card collapsible">
         <summary>↑ Bulk Import Students via CSV</summary>
         <form method="post" enctype="multipart/form-data" class="filter-bar" style="margin:12px 0 0">
@@ -743,7 +778,7 @@ function render_students(array $user): void
                       <img src="<?= e($sPhoto) ?>" alt="" class="avatar-sm">
                     <?php endif; ?>
                     <div>
-                      <strong><?= e($s['name']) ?></strong>
+                      <a href="index.php?tab=student_view&id=<?= e($s['id']) ?>" class="link-sm"><strong><?= e($s['name']) ?></strong></a>
                       <div class="muted xs"><?= e($s['fname']) ?> · Login: <span class="mono">std_<?= e($s['id']) ?></span></div>
                     </div>
                   </div>
@@ -758,7 +793,9 @@ function render_students(array $user): void
                 <td class="num <?= $arr > 0 ? 'text-red' : 'muted' ?>"><?= e(fmt_rs($arr)) ?></td>
                 <td><span class="tag <?= $s['status'] === 'Active' ? 'tag-green' : ($s['status'] === 'Completed' ? 'tag-navy' : 'tag-slate') ?>"><?= e($s['status']) ?></span></td>
                 <td class="num actions-cell">
+                  <a href="index.php?tab=student_view&id=<?= e($s['id']) ?>" class="btn btn-xs btn-primary">360°</a>
                   <a href="print.php?doc=idcard&id=<?= e($s['id']) ?>" target="_blank" rel="noopener" class="btn btn-xs btn-outline">ID</a>
+                  <a href="print.php?doc=admit&id=<?= e($s['id']) ?>" target="_blank" rel="noopener" class="btn btn-xs btn-outline">Admit</a>
                   <a href="print.php?doc=statement&id=<?= e($s['id']) ?>" target="_blank" rel="noopener" class="btn btn-xs btn-outline">Stmt</a>
                   <a href="print.php?doc=transcript&id=<?= e($s['id']) ?>" target="_blank" rel="noopener" class="btn btn-xs btn-outline">Marks</a>
                   <a href="print.php?doc=certificate&id=<?= e($s['id']) ?>" target="_blank" rel="noopener" class="btn btn-xs btn-gold">Cert</a>

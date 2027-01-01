@@ -25,6 +25,12 @@ A complete, standalone **PHP 8+ (PDO)** edition of **The Charagh Academy Portal*
   - **Staff Attendance & Payroll Sync** (counts monthly absent days and recalculates net salaries)
   - **Bulk Monthly Installment Generator**, printable **Fee Account Statements** (`print.php?doc=statement`), and **Blank Attendance Sheets** (`print.php?doc=sheet`)
   - **Academic Calendar**, **Dashboard At-Risk Student Alerts**, live **Sidebar Notification Badges**, **Light/Dark Mode toggle**, and **Brute-Force Login Rate Limiting**
+  - **Online Admission Form (`apply.php`)** public self-service portal (CSRF + IP rate-limited) feeding straight into Admissions CRM
+  - **Student Helpdesk / Support Tickets** with threaded staff/student replies, priority/status tracking & CSV export
+  - **Campus Library & Resource Manager** with catalog, shelf tracking, issue/return transactions, overdue detection & auto late-fee ledger posting
+  - **Assets & Lab Inventory Manager** tracking equipment tags, locations, conditions, valuations & CSV export
+  - **Student 360° Dossier (`student_view`)** with contact/fee/attendance/marks/library/tickets & **Behavior, Warnings & Achievements Log**
+  - **Batch Graduation / Promotion Tool**, printable **Profit & Loss Statements** (`print.php?doc=pnl`), **Exam Admit Cards** (`print.php?doc=admit`), **Batch ID Card Sheets** (`print.php?doc=batch_idcards`), and **System Health & Maintenance** pruning
   - Apache `.htaccess` hardening and PWA `manifest.json`
 
 ## Quick Run (Local PHP CLI — SQLite)
