@@ -534,3 +534,97 @@ CREATE TABLE IF NOT EXISTS exam_schedules (
   instructions TEXT
 ) ENGINE=InnoDB;
 
+CREATE TABLE IF NOT EXISTS gate_passes (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  pass_no VARCHAR(40) NOT NULL UNIQUE,
+  student_id INT NOT NULL,
+  pass_type VARCHAR(30) NOT NULL DEFAULT 'Early Leave',
+  issued_date VARCHAR(20) NOT NULL,
+  out_time VARCHAR(10) DEFAULT '',
+  expected_return VARCHAR(10) DEFAULT '',
+  actual_return VARCHAR(10) DEFAULT '',
+  reason TEXT,
+  approved_by VARCHAR(120) NOT NULL,
+  guardian_notified TINYINT(1) NOT NULL DEFAULT 0,
+  status VARCHAR(20) NOT NULL DEFAULT 'Open'
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS transport_routes (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  route_name VARCHAR(140) NOT NULL,
+  vehicle_no VARCHAR(40) DEFAULT '',
+  driver_name VARCHAR(120) DEFAULT '',
+  driver_phone VARCHAR(40) DEFAULT '',
+  departure_time VARCHAR(10) DEFAULT '08:00',
+  monthly_fee DECIMAL(12,2) NOT NULL DEFAULT 0,
+  capacity INT NOT NULL DEFAULT 18,
+  stops TEXT,
+  active TINYINT(1) NOT NULL DEFAULT 1
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS transport_allocations (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  route_id INT NOT NULL,
+  student_id INT NOT NULL,
+  stop_name VARCHAR(120) DEFAULT '',
+  monthly_fee DECIMAL(12,2) NOT NULL DEFAULT 0,
+  start_date VARCHAR(20) NOT NULL,
+  status VARCHAR(20) NOT NULL DEFAULT 'Active',
+  note TEXT
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS syllabus_units (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  course VARCHAR(150) NOT NULL,
+  unit_no INT NOT NULL DEFAULT 1,
+  title VARCHAR(180) NOT NULL,
+  topics TEXT,
+  planned_hours DECIMAL(6,1) NOT NULL DEFAULT 4.0,
+  instructor VARCHAR(120) DEFAULT '',
+  target_date VARCHAR(20) DEFAULT '',
+  status VARCHAR(25) NOT NULL DEFAULT 'Pending',
+  completed_date VARCHAR(20) DEFAULT '',
+  resources_url VARCHAR(300) DEFAULT ''
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS store_items (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  sku VARCHAR(50) NOT NULL UNIQUE,
+  name VARCHAR(160) NOT NULL,
+  category VARCHAR(60) NOT NULL DEFAULT 'Books',
+  unit_price DECIMAL(12,2) NOT NULL DEFAULT 0,
+  stock_qty INT NOT NULL DEFAULT 0,
+  reorder_level INT NOT NULL DEFAULT 5,
+  supplier VARCHAR(140) DEFAULT '',
+  updated_at VARCHAR(30) NOT NULL
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS store_sales (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  receipt_no VARCHAR(50) NOT NULL,
+  item_id INT NOT NULL,
+  student_id INT DEFAULT NULL,
+  qty INT NOT NULL DEFAULT 1,
+  unit_price DECIMAL(12,2) NOT NULL DEFAULT 0,
+  total_amount DECIMAL(12,2) NOT NULL DEFAULT 0,
+  sale_type VARCHAR(20) NOT NULL DEFAULT 'Sale',
+  sale_date VARCHAR(20) NOT NULL,
+  sold_by VARCHAR(120) NOT NULL,
+  note TEXT
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS guardian_logs (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  student_id INT NOT NULL,
+  contact_person VARCHAR(120) NOT NULL,
+  phone VARCHAR(40) DEFAULT '',
+  channel VARCHAR(30) NOT NULL DEFAULT 'Call',
+  topic VARCHAR(40) NOT NULL DEFAULT 'General',
+  summary TEXT NOT NULL,
+  follow_up_date VARCHAR(20) DEFAULT '',
+  status VARCHAR(25) NOT NULL DEFAULT 'Open',
+  logged_by VARCHAR(120) NOT NULL,
+  log_date VARCHAR(20) NOT NULL
+) ENGINE=InnoDB;
+
+

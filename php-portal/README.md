@@ -39,6 +39,11 @@ A complete, standalone **PHP 8+ (PDO)** edition of **The Charagh Academy Portal*
   - **Fee Defaulters & Reminder Queue (`reminders`)** with overdue severity sorting, editable WhatsApp/SMS template, 1-click WhatsApp links, promise-to-pay tracking, and CSV export
   - **Exam Schedules & Date Sheet (`exams`)** with automatic room & invigilator conflict detection and printable date sheet (`print.php?doc=datesheet`)
   - **Alumni & Placement Tracker (`alumni`)** with 1-click import of completed students, placement rate/package KPIs, printable directory (`print.php?doc=alumni`), and CSV export
+  - **Gate Passes & Campus Exit Log (`gate_passes`)** with early-leave/medical/visitor passes, guardian WhatsApp alerts, return tracking, sidebar badge, and printable slip (`print.php?doc=gatepass`)
+  - **Transport Routes & Fleet (`transport`)** with vehicle/driver tracking, live seat capacity bars, route allocation checks, CSV export, and printable manifests (`print.php?doc=transport`)
+  - **Syllabus & Lesson Plan Tracker (`syllabus`)** with per-course completion progress bars, unit status progression, teaching hours, and CSV export
+  - **Campus Store & Stationery (`store`)** with books/uniform/supplies stock, low-stock alerts & sidebar badge, restock controls, atomic sales auto-posted to Finances, and CSV export
+  - **Guardian Communication Log (`guardian_log`)** with call/WhatsApp/meeting history, follow-up due tracking, topic filters, and CSV export
   - Apache `.htaccess` hardening and PWA `manifest.json`
 
 ## Quick Run (Local PHP CLI — SQLite)

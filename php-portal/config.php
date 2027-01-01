@@ -413,6 +413,12 @@ function get_pending_badges(array $user): array
         $ls->execute([$today]);
         $badges['library'] = (int) $ls->fetchColumn();
         $badges['cms'] = (int) $pdo->query("SELECT COUNT(*) FROM cms_messages WHERE status = 'New'")->fetchColumn();
+        if (has_perm($user, 'attendanceRead')) {
+            $badges['gate_passes'] = (int) $pdo->query("SELECT COUNT(*) FROM gate_passes WHERE status = 'Open'")->fetchColumn();
+        }
+        if (has_perm($user, 'feesRead')) {
+            $badges['store'] = (int) $pdo->query('SELECT COUNT(*) FROM store_items WHERE stock_qty <= reorder_level')->fetchColumn();
+        }
     } catch (Throwable) {
         // Ignore if tables not initialized yet
     }

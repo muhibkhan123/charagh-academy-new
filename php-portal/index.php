@@ -8,6 +8,7 @@ require_once __DIR__ . '/views_adv.php';
 require_once __DIR__ . '/views_ent.php';
 require_once __DIR__ . '/views_cms.php';
 require_once __DIR__ . '/views_pro.php';
+require_once __DIR__ . '/views_suite.php';
 
 handle_ajax_get();
 handle_export_get();
@@ -60,18 +61,23 @@ if ($user) {
         if (has_perm($user, 'inquiriesRead')) $navItems[] = ['inquiries', 'Admissions'];
         if (has_perm($user, 'studentsRead')) $navItems[] = ['students', 'Students'];
         if (has_perm($user, 'studentsRead')) $navItems[] = ['batches', 'Batches'];
+        if (has_perm($user, 'studentsRead')) $navItems[] = ['guardian_log', 'Guardian Log'];
         if (has_perm($user, 'attendanceRead')) $navItems[] = ['attendance', 'Attendance'];
+        if (has_perm($user, 'attendanceRead')) $navItems[] = ['gate_passes', 'Gate Passes'];
         if (has_perm($user, 'timetableRead')) $navItems[] = ['timetable', 'Timetable'];
         if (has_perm($user, 'feesRead')) $navItems[] = ['fees', 'Fee Management'];
         if (has_perm($user, 'feesRead')) $navItems[] = ['scholarships', 'Scholarships'];
         if (has_perm($user, 'feesRead')) $navItems[] = ['reminders', 'Fee Reminders'];
+        if (has_perm($user, 'feesRead')) $navItems[] = ['store', 'Campus Store'];
         if (has_perm($user, 'viewRevenue')) $navItems[] = ['finances', 'Finances'];
         if (has_perm($user, 'hrRead')) $navItems[] = ['hr_payroll', 'HR & Payroll'];
         if (has_perm($user, 'assignmentsRead')) $navItems[] = ['assignments', 'Assignments'];
+        if (has_perm($user, 'assignmentsRead')) $navItems[] = ['syllabus', 'Syllabus Plan'];
         if (has_perm($user, 'assessmentsRead')) $navItems[] = ['assessments', 'Assessments'];
         if (has_perm($user, 'assessmentsRead')) $navItems[] = ['exams', 'Exam Date Sheet'];
         if (has_perm($user, 'studentsRead')) $navItems[] = ['certificates', 'Certificates'];
         if (has_perm($user, 'studentsRead')) $navItems[] = ['alumni', 'Alumni'];
+        if (has_perm($user, 'studentsRead')) $navItems[] = ['transport', 'Transport'];
         $navItems[] = ['tickets', 'Helpdesk'];
         $navItems[] = ['library', 'Library'];
         $navItems[] = ['assets', 'Assets / Labs'];
@@ -436,6 +442,26 @@ if ($user) {
               break;
           case 'alumni':
               if (has_perm($user, 'studentsRead')) render_alumni($user);
+              else echo '<div class="card muted">Permission required.</div>';
+              break;
+          case 'gate_passes':
+              if (has_perm($user, 'attendanceRead')) render_gate_passes($user);
+              else echo '<div class="card muted">Permission required.</div>';
+              break;
+          case 'transport':
+              if (has_perm($user, 'studentsRead')) render_transport($user);
+              else echo '<div class="card muted">Permission required.</div>';
+              break;
+          case 'syllabus':
+              if (has_perm($user, 'assignmentsRead')) render_syllabus($user);
+              else echo '<div class="card muted">Permission required.</div>';
+              break;
+          case 'store':
+              if (has_perm($user, 'feesRead')) render_store($user);
+              else echo '<div class="card muted">Permission required.</div>';
+              break;
+          case 'guardian_log':
+              if (has_perm($user, 'studentsRead')) render_guardian_log($user);
               else echo '<div class="card muted">Permission required.</div>';
               break;
           case 'tickets': render_tickets($user); break;

@@ -104,6 +104,26 @@ function handle_ajax_get(): void
                     'url' => 'index.php?tab=alumni',
                 ];
             }
+            $si = $pdo->prepare('SELECT id, sku, name, stock_qty, unit_price FROM store_items WHERE name LIKE ? OR sku LIKE ? OR category LIKE ? ORDER BY name ASC LIMIT 4');
+            $si->execute([$like, $like, $like]);
+            foreach ($si->fetchAll() as $r) {
+                $items[] = [
+                    'group' => 'Store',
+                    'label' => $r['sku'] . ' — ' . $r['name'],
+                    'sub' => fmt_rs($r['unit_price']) . ' · ' . (int) $r['stock_qty'] . ' in stock',
+                    'url' => 'index.php?tab=store',
+                ];
+            }
+            $tr = $pdo->prepare('SELECT id, route_name, driver_name, vehicle_no FROM transport_routes WHERE route_name LIKE ? OR driver_name LIKE ? OR stops LIKE ? ORDER BY route_name ASC LIMIT 4');
+            $tr->execute([$like, $like, $like]);
+            foreach ($tr->fetchAll() as $r) {
+                $items[] = [
+                    'group' => 'Transport',
+                    'label' => $r['route_name'],
+                    'sub' => trim($r['vehicle_no'] . ' · ' . $r['driver_name'], ' ·'),
+                    'url' => 'index.php?tab=transport',
+                ];
+            }
         } catch (Throwable) {
             // Ignore if tables not initialized
         }
@@ -134,7 +154,9 @@ function handle_export_get(): void
             'assets', 'student_remarks', 'cms_pages', 'cms_testimonials',
             'cms_faqs', 'cms_gallery', 'cms_messages', 'kiosk_slides',
             'scholarships', 'scholarship_awards', 'batches', 'fee_reminders',
-            'alumni', 'exam_schedules', 'audit_logs',
+            'alumni', 'exam_schedules', 'gate_passes', 'transport_routes',
+            'transport_allocations', 'syllabus_units', 'store_items', 'store_sales',
+            'guardian_logs', 'audit_logs',
         ];
         $payload = ['backupDate' => date('c')];
         foreach ($tables as $t) {
@@ -248,6 +270,45 @@ function handle_export_get(): void
                 fputcsv($out, array_map('csv_cell', [
                     $a['id'], $a['name'], $a['course'], $a['graduation_year'], $a['employment_status'],
                     $a['employer'], $a['role_title'], $a['package_monthly'], $a['city'], $a['phone'], $a['email'],
+                ]));
+            }
+        } elseif ($type === 'gate_passes') {
+            fputcsv($out, ['Pass No', 'Student ID', 'Type', 'Date', 'Out Time', 'Expected Return', 'Actual Return', 'Reason', 'Approved By', 'Status']);
+            foreach (db()->query('SELECT * FROM gate_passes ORDER BY id DESC') as $g) {
+                fputcsv($out, array_map('csv_cell', [
+                    $g['pass_no'], $g['student_id'], $g['pass_type'], $g['issued_date'], $g['out_time'],
+                    $g['expected_return'], $g['actual_return'], $g['reason'], $g['approved_by'], $g['status'],
+                ]));
+            }
+        } elseif ($type === 'transport') {
+            fputcsv($out, ['Allocation ID', 'Route ID', 'Student ID', 'Stop', 'Monthly Fee', 'Start Date', 'Status']);
+            foreach (db()->query('SELECT * FROM transport_allocations ORDER BY id DESC') as $t) {
+                fputcsv($out, array_map('csv_cell', [
+                    $t['id'], $t['route_id'], $t['student_id'], $t['stop_name'], $t['monthly_fee'], $t['start_date'], $t['status'],
+                ]));
+            }
+        } elseif ($type === 'syllabus') {
+            fputcsv($out, ['Course', 'Unit #', 'Title', 'Planned Hours', 'Instructor', 'Target Date', 'Status', 'Completed Date']);
+            foreach (db()->query('SELECT * FROM syllabus_units ORDER BY course ASC, unit_no ASC') as $u) {
+                fputcsv($out, array_map('csv_cell', [
+                    $u['course'], $u['unit_no'], $u['title'], $u['planned_hours'], $u['instructor'],
+                    $u['target_date'], $u['status'], $u['completed_date'],
+                ]));
+            }
+        } elseif ($type === 'store') {
+            fputcsv($out, ['SKU', 'Item', 'Category', 'Unit Price', 'Stock Qty', 'Reorder Level', 'Supplier', 'Updated']);
+            foreach (db()->query('SELECT * FROM store_items ORDER BY name ASC') as $i) {
+                fputcsv($out, array_map('csv_cell', [
+                    $i['sku'], $i['name'], $i['category'], $i['unit_price'], $i['stock_qty'],
+                    $i['reorder_level'], $i['supplier'], $i['updated_at'],
+                ]));
+            }
+        } elseif ($type === 'guardian_logs') {
+            fputcsv($out, ['Date', 'Student ID', 'Contact Person', 'Phone', 'Channel', 'Topic', 'Summary', 'Follow-Up', 'Status', 'Logged By']);
+            foreach (db()->query('SELECT * FROM guardian_logs ORDER BY id DESC') as $l) {
+                fputcsv($out, array_map('csv_cell', [
+                    $l['log_date'], $l['student_id'], $l['contact_person'], $l['phone'], $l['channel'],
+                    $l['topic'], $l['summary'], $l['follow_up_date'], $l['status'], $l['logged_by'],
                 ]));
             }
         }
@@ -1292,6 +1353,13 @@ function handle_post_action(): void
             'fee_reminders' => ['id', 'student_id', 'channel', 'template_name', 'message', 'amount_due', 'status', 'promised_date', 'sent_by', 'sent_at', 'note'],
             'alumni' => ['id', 'student_id', 'name', 'course', 'graduation_year', 'employer', 'role_title', 'employment_status', 'package_monthly', 'city', 'phone', 'email', 'placed_date', 'notes'],
             'exam_schedules' => ['id', 'title', 'course', 'batch', 'exam_date', 'start_time', 'end_time', 'room', 'invigilator', 'total_marks', 'pass_marks', 'status', 'instructions'],
+            'gate_passes' => ['id', 'pass_no', 'student_id', 'pass_type', 'issued_date', 'out_time', 'expected_return', 'actual_return', 'reason', 'approved_by', 'guardian_notified', 'status'],
+            'transport_routes' => ['id', 'route_name', 'vehicle_no', 'driver_name', 'driver_phone', 'departure_time', 'monthly_fee', 'capacity', 'stops', 'active'],
+            'transport_allocations' => ['id', 'route_id', 'student_id', 'stop_name', 'monthly_fee', 'start_date', 'status', 'note'],
+            'syllabus_units' => ['id', 'course', 'unit_no', 'title', 'topics', 'planned_hours', 'instructor', 'target_date', 'status', 'completed_date', 'resources_url'],
+            'store_items' => ['id', 'sku', 'name', 'category', 'unit_price', 'stock_qty', 'reorder_level', 'supplier', 'updated_at'],
+            'store_sales' => ['id', 'receipt_no', 'item_id', 'student_id', 'qty', 'unit_price', 'total_amount', 'sale_type', 'sale_date', 'sold_by', 'note'],
+            'guardian_logs' => ['id', 'student_id', 'contact_person', 'phone', 'channel', 'topic', 'summary', 'follow_up_date', 'status', 'logged_by', 'log_date'],
             'audit_logs' => ['id', 'action', 'actor', 'log_time', 'log_type'],
         ];
         $restoredTables = 0;
@@ -2477,6 +2545,319 @@ function handle_post_action(): void
         $pdo->prepare('DELETE FROM exam_schedules WHERE id = ?')->execute([(int) ($_POST['id'] ?? 0)]);
         flash('Exam schedule deleted.', 'info');
         redirect('index.php?tab=exams');
+    }
+
+    // --- GATE PASSES & CAMPUS EXIT LOG ---
+    if ($action === 'issue_gate_pass' && $user['role'] !== 'student') {
+        require_perm('attendanceWrite');
+        $studentId = (int) ($_POST['student_id'] ?? 0);
+        $type = in_array($_POST['pass_type'] ?? 'Early Leave', ['Early Leave', 'Medical', 'Late Entry', 'Errand', 'Visitor'], true) ? (string) $_POST['pass_type'] : 'Early Leave';
+        $date = preg_match('/^\d{4}-\d{2}-\d{2}$/', (string) ($_POST['issued_date'] ?? '')) ? (string) $_POST['issued_date'] : today_iso();
+        $outTime = trim((string) ($_POST['out_time'] ?? date('H:i')));
+        $expRet = trim((string) ($_POST['expected_return'] ?? ''));
+        $reason = trim((string) ($_POST['reason'] ?? ''));
+        $notified = !empty($_POST['guardian_notified']) ? 1 : 0;
+        if ($studentId <= 0 || $reason === '') {
+            flash('Select a student and provide a reason for the gate pass.', 'warning');
+            redirect('index.php?tab=gate_passes');
+        }
+        $passNo = 'GP-' . date('ymd') . '-' . strtoupper(bin2hex(random_bytes(2)));
+        $pdo->prepare('INSERT INTO gate_passes (pass_no, student_id, pass_type, issued_date, out_time, expected_return, actual_return, reason, approved_by, guardian_notified, status) VALUES (?,?,?,?,?,?,?,?,?,?,?)')
+            ->execute([$passNo, $studentId, $type, $date, $outTime, $expRet, '', $reason, $user['name'], $notified, 'Open']);
+        log_activity("Issued gate pass {$passNo} ({$type}) for student #{$studentId}", 'info');
+        flash("Gate pass issued: {$passNo}", 'success');
+        redirect('index.php?tab=gate_passes');
+    }
+
+    if ($action === 'update_gate_pass_status' && $user['role'] !== 'student') {
+        require_perm('attendanceWrite');
+        $id = (int) ($_POST['id'] ?? 0);
+        $status = in_array($_POST['status'] ?? 'Returned', ['Open', 'Returned', 'Closed'], true) ? (string) $_POST['status'] : 'Returned';
+        $actualRet = $status === 'Returned' ? date('H:i') : trim((string) ($_POST['actual_return'] ?? ''));
+        $pdo->prepare('UPDATE gate_passes SET status = ?, actual_return = CASE WHEN ? != \'\' THEN ? ELSE actual_return END WHERE id = ?')
+            ->execute([$status, $actualRet, $actualRet, $id]);
+        flash("Gate pass marked {$status}.", 'info');
+        redirect('index.php?tab=gate_passes');
+    }
+
+    if ($action === 'delete_gate_pass' && $user['role'] !== 'student') {
+        require_perm('attendanceWrite');
+        $pdo->prepare('DELETE FROM gate_passes WHERE id = ?')->execute([(int) ($_POST['id'] ?? 0)]);
+        flash('Gate pass deleted.', 'info');
+        redirect('index.php?tab=gate_passes');
+    }
+
+    // --- TRANSPORT ROUTES & ALLOCATIONS ---
+    if ($action === 'save_transport_route' && $user['role'] !== 'student') {
+        require_perm('studentsWrite');
+        $id = (int) ($_POST['id'] ?? 0);
+        $name = trim((string) ($_POST['route_name'] ?? ''));
+        $vehicle = trim((string) ($_POST['vehicle_no'] ?? ''));
+        $driver = trim((string) ($_POST['driver_name'] ?? ''));
+        $dPhone = trim((string) ($_POST['driver_phone'] ?? ''));
+        $dep = trim((string) ($_POST['departure_time'] ?? '08:00'));
+        $fee = max(0.0, (float) ($_POST['monthly_fee'] ?? 0));
+        $cap = max(1, min(100, (int) ($_POST['capacity'] ?? 18)));
+        $stops = trim((string) ($_POST['stops'] ?? ''));
+        $active = !empty($_POST['active']) ? 1 : 0;
+        if ($name === '') {
+            flash('Route name is required.', 'warning');
+            redirect('index.php?tab=transport');
+        }
+        if ($id > 0) {
+            $pdo->prepare('UPDATE transport_routes SET route_name=?, vehicle_no=?, driver_name=?, driver_phone=?, departure_time=?, monthly_fee=?, capacity=?, stops=?, active=? WHERE id=?')
+                ->execute([$name, $vehicle, $driver, $dPhone, $dep, $fee, $cap, $stops, $active, $id]);
+            flash('Transport route updated.', 'success');
+        } else {
+            $pdo->prepare('INSERT INTO transport_routes (route_name, vehicle_no, driver_name, driver_phone, departure_time, monthly_fee, capacity, stops, active) VALUES (?,?,?,?,?,?,?,?,?)')
+                ->execute([$name, $vehicle, $driver, $dPhone, $dep, $fee, $cap, $stops, $active]);
+            log_activity("Added transport route: {$name}", 'success');
+            flash('Transport route created.', 'success');
+        }
+        redirect('index.php?tab=transport');
+    }
+
+    if ($action === 'delete_transport_route' && $user['role'] !== 'student') {
+        require_perm('studentsWrite');
+        $id = (int) ($_POST['id'] ?? 0);
+        $cStmt = $pdo->prepare("SELECT COUNT(*) FROM transport_allocations WHERE route_id = ? AND status = 'Active'");
+        $cStmt->execute([$id]);
+        if ((int) $cStmt->fetchColumn() > 0) {
+            flash('Remove or suspend active student seats before deleting this route.', 'warning');
+            redirect('index.php?tab=transport');
+        }
+        $pdo->prepare('DELETE FROM transport_routes WHERE id = ?')->execute([$id]);
+        flash('Transport route deleted.', 'info');
+        redirect('index.php?tab=transport');
+    }
+
+    if ($action === 'assign_transport' && $user['role'] !== 'student') {
+        require_perm('studentsWrite');
+        $routeId = (int) ($_POST['route_id'] ?? 0);
+        $studentId = (int) ($_POST['student_id'] ?? 0);
+        $stop = trim((string) ($_POST['stop_name'] ?? ''));
+        $note = trim((string) ($_POST['note'] ?? ''));
+        $rStmt = $pdo->prepare('SELECT * FROM transport_routes WHERE id = ? AND active = 1');
+        $rStmt->execute([$routeId]);
+        $route = $rStmt->fetch();
+        if (!$route || $studentId <= 0) {
+            flash('Select a valid active route and student.', 'warning');
+            redirect('index.php?tab=transport&sub=allocations');
+        }
+        $dup = $pdo->prepare("SELECT COUNT(*) FROM transport_allocations WHERE student_id = ? AND status = 'Active'");
+        $dup->execute([$studentId]);
+        if ((int) $dup->fetchColumn() > 0) {
+            flash('Student already has an active transport seat. Release it first.', 'warning');
+            redirect('index.php?tab=transport&sub=allocations');
+        }
+        $usedStmt = $pdo->prepare("SELECT COUNT(*) FROM transport_allocations WHERE route_id = ? AND status = 'Active'");
+        $usedStmt->execute([$routeId]);
+        if ((int) $usedStmt->fetchColumn() >= (int) $route['capacity']) {
+            flash('This vehicle is at full seat capacity.', 'error');
+            redirect('index.php?tab=transport&sub=allocations');
+        }
+        $fee = $_POST['monthly_fee'] !== '' ? max(0.0, (float) $_POST['monthly_fee']) : (float) $route['monthly_fee'];
+        $pdo->prepare('INSERT INTO transport_allocations (route_id, student_id, stop_name, monthly_fee, start_date, status, note) VALUES (?,?,?,?,?,?,?)')
+            ->execute([$routeId, $studentId, $stop, $fee, today_iso(), 'Active', $note]);
+        log_activity("Assigned student #{$studentId} to transport route {$route['route_name']}", 'success');
+        flash('Seat allocated on ' . $route['route_name'] . '.', 'success');
+        redirect('index.php?tab=transport&sub=allocations');
+    }
+
+    if ($action === 'release_transport' && $user['role'] !== 'student') {
+        require_perm('studentsWrite');
+        $pdo->prepare("UPDATE transport_allocations SET status = 'Suspended' WHERE id = ?")->execute([(int) ($_POST['id'] ?? 0)]);
+        flash('Transport seat released.', 'info');
+        redirect('index.php?tab=transport&sub=allocations');
+    }
+
+    // --- COURSE SYLLABUS & LESSON PLAN TRACKER ---
+    if ($action === 'save_syllabus_unit' && $user['role'] !== 'student') {
+        require_perm('assignmentsWrite');
+        $id = (int) ($_POST['id'] ?? 0);
+        $course = trim((string) ($_POST['course'] ?? ''));
+        $unitNo = max(1, (int) ($_POST['unit_no'] ?? 1));
+        $title = trim((string) ($_POST['title'] ?? ''));
+        $topics = trim((string) ($_POST['topics'] ?? ''));
+        $hours = max(0.5, (float) ($_POST['planned_hours'] ?? 4));
+        $inst = trim((string) ($_POST['instructor'] ?? ''));
+        $target = preg_match('/^\d{4}-\d{2}-\d{2}$/', (string) ($_POST['target_date'] ?? '')) ? (string) $_POST['target_date'] : '';
+        $status = in_array($_POST['status'] ?? 'Pending', ['Pending', 'In Progress', 'Completed'], true) ? (string) $_POST['status'] : 'Pending';
+        $compDate = $status === 'Completed' ? today_iso() : '';
+        $url = safe_url((string) ($_POST['resources_url'] ?? ''));
+        if ($course === '' || $title === '') {
+            flash('Course and unit title are required.', 'warning');
+            redirect('index.php?tab=syllabus');
+        }
+        if ($id > 0) {
+            $pdo->prepare('UPDATE syllabus_units SET course=?, unit_no=?, title=?, topics=?, planned_hours=?, instructor=?, target_date=?, status=?, completed_date=?, resources_url=? WHERE id=?')
+                ->execute([$course, $unitNo, $title, $topics, $hours, $inst, $target, $status, $compDate, $url, $id]);
+            flash('Syllabus unit updated.', 'success');
+        } else {
+            $pdo->prepare('INSERT INTO syllabus_units (course, unit_no, title, topics, planned_hours, instructor, target_date, status, completed_date, resources_url) VALUES (?,?,?,?,?,?,?,?,?,?)')
+                ->execute([$course, $unitNo, $title, $topics, $hours, $inst, $target, $status, $compDate, $url]);
+            log_activity("Added syllabus unit #{$unitNo} ({$course}): {$title}", 'success');
+            flash('Syllabus unit added.', 'success');
+        }
+        redirect('index.php?tab=syllabus&course=' . rawurlencode($course));
+    }
+
+    if ($action === 'advance_syllabus_status' && $user['role'] !== 'student') {
+        require_perm('assignmentsWrite');
+        $id = (int) ($_POST['id'] ?? 0);
+        $status = in_array($_POST['status'] ?? 'Completed', ['Pending', 'In Progress', 'Completed'], true) ? (string) $_POST['status'] : 'Completed';
+        $compDate = $status === 'Completed' ? today_iso() : '';
+        $pdo->prepare('UPDATE syllabus_units SET status = ?, completed_date = ? WHERE id = ?')->execute([$status, $compDate, $id]);
+        flash('Unit marked ' . $status . '.', 'success');
+        redirect('index.php?tab=syllabus');
+    }
+
+    if ($action === 'delete_syllabus_unit' && $user['role'] !== 'student') {
+        require_perm('assignmentsWrite');
+        $pdo->prepare('DELETE FROM syllabus_units WHERE id = ?')->execute([(int) ($_POST['id'] ?? 0)]);
+        flash('Syllabus unit removed.', 'info');
+        redirect('index.php?tab=syllabus');
+    }
+
+    // --- CAMPUS STORE & STATIONERY INVENTORY ---
+    if ($action === 'save_store_item' && $user['role'] !== 'student') {
+        require_perm('feesWrite');
+        $id = (int) ($_POST['id'] ?? 0);
+        $sku = strtoupper(trim((string) ($_POST['sku'] ?? '')));
+        $name = trim((string) ($_POST['name'] ?? ''));
+        $cat = in_array($_POST['category'] ?? 'Books', ['Books', 'Uniform', 'Stationery', 'Lab Supplies', 'Certificates', 'Other'], true) ? (string) $_POST['category'] : 'Books';
+        $price = max(0.0, (float) ($_POST['unit_price'] ?? 0));
+        $qty = max(0, (int) ($_POST['stock_qty'] ?? 0));
+        $reorder = max(0, (int) ($_POST['reorder_level'] ?? 5));
+        $sup = trim((string) ($_POST['supplier'] ?? ''));
+        if ($sku === '' || $name === '') {
+            flash('SKU and item name are required.', 'warning');
+            redirect('index.php?tab=store');
+        }
+        try {
+            if ($id > 0) {
+                $pdo->prepare('UPDATE store_items SET sku=?, name=?, category=?, unit_price=?, stock_qty=?, reorder_level=?, supplier=?, updated_at=? WHERE id=?')
+                    ->execute([$sku, $name, $cat, $price, $qty, $reorder, $sup, date('Y-m-d H:i:s'), $id]);
+                flash('Store item updated.', 'success');
+            } else {
+                $pdo->prepare('INSERT INTO store_items (sku, name, category, unit_price, stock_qty, reorder_level, supplier, updated_at) VALUES (?,?,?,?,?,?,?,?)')
+                    ->execute([$sku, $name, $cat, $price, $qty, $reorder, $sup, date('Y-m-d H:i:s')]);
+                log_activity("Added store item {$sku}: {$name}", 'success');
+                flash('Store item added.', 'success');
+            }
+        } catch (Throwable) {
+            flash('SKU already exists or invalid item data.', 'error');
+        }
+        redirect('index.php?tab=store');
+    }
+
+    if ($action === 'restock_store_item' && $user['role'] !== 'student') {
+        require_perm('feesWrite');
+        $id = (int) ($_POST['id'] ?? 0);
+        $addQty = max(1, (int) ($_POST['add_qty'] ?? 0));
+        $pdo->prepare('UPDATE store_items SET stock_qty = stock_qty + ?, updated_at = ? WHERE id = ?')
+            ->execute([$addQty, date('Y-m-d H:i:s'), $id]);
+        log_activity("Restocked store item #{$id} (+{$addQty} units)", 'info');
+        flash("Added {$addQty} unit(s) to stock.", 'success');
+        redirect('index.php?tab=store');
+    }
+
+    if ($action === 'sell_store_item' && $user['role'] !== 'student') {
+        require_perm('feesWrite');
+        $itemId = (int) ($_POST['item_id'] ?? 0);
+        $studentId = (int) ($_POST['student_id'] ?? 0) ?: null;
+        $qty = max(1, (int) ($_POST['qty'] ?? 1));
+        $saleType = ($_POST['sale_type'] ?? 'Sale') === 'Issue' ? 'Issue' : 'Sale';
+        $note = trim((string) ($_POST['note'] ?? ''));
+
+        $pdo->beginTransaction();
+        try {
+            $iStmt = $pdo->prepare('SELECT * FROM store_items WHERE id = ?');
+            $iStmt->execute([$itemId]);
+            $item = $iStmt->fetch();
+            if (!$item) {
+                $pdo->rollBack();
+                flash('Select a valid store item.', 'warning');
+                redirect('index.php?tab=store&sub=sales');
+            }
+            if ((int) $item['stock_qty'] < $qty) {
+                $pdo->rollBack();
+                flash("Insufficient stock for {$item['name']} (only {$item['stock_qty']} available).", 'error');
+                redirect('index.php?tab=store&sub=sales');
+            }
+            $unitPrice = $saleType === 'Sale' ? (float) $item['unit_price'] : 0.0;
+            $total = $unitPrice * $qty;
+            $recNo = 'STR-' . date('ymd') . '-' . strtoupper(bin2hex(random_bytes(2)));
+            $today = today_iso();
+
+            $pdo->prepare('UPDATE store_items SET stock_qty = stock_qty - ?, updated_at = ? WHERE id = ?')
+                ->execute([$qty, date('Y-m-d H:i:s'), $itemId]);
+            $pdo->prepare('INSERT INTO store_sales (receipt_no, item_id, student_id, qty, unit_price, total_amount, sale_type, sale_date, sold_by, note) VALUES (?,?,?,?,?,?,?,?,?,?)')
+                ->execute([$recNo, $itemId, $studentId, $qty, $unitPrice, $total, $saleType, $today, $user['name'], $note]);
+            if ($saleType === 'Sale' && $total > 0) {
+                $pdo->prepare('INSERT INTO transactions (tx_type, amount, category, description, tx_date, reference_receipt) VALUES (?,?,?,?,?,?)')
+                    ->execute(['income', $total, 'Store Sales', "Store sale: {$item['name']} x{$qty} ({$recNo})", $today, $recNo]);
+            }
+            $pdo->commit();
+            log_activity("Store {$saleType}: {$item['name']} x{$qty} ({$recNo})", 'success');
+            flash($saleType === 'Sale' ? "Sold {$qty} x {$item['name']} (" . fmt_rs($total) . "). Logged in Finances!" : "Issued {$qty} x {$item['name']}. Stock updated!", 'success');
+        } catch (Throwable) {
+            $pdo->rollBack();
+            flash('Store transaction failed.', 'error');
+        }
+        redirect('index.php?tab=store&sub=sales');
+    }
+
+    if ($action === 'delete_store_item' && $user['role'] !== 'student') {
+        require_perm('feesWrite');
+        $pdo->prepare('DELETE FROM store_items WHERE id = ?')->execute([(int) ($_POST['id'] ?? 0)]);
+        flash('Store item removed.', 'info');
+        redirect('index.php?tab=store');
+    }
+
+    // --- PARENT / GUARDIAN COMMUNICATION LOG ---
+    if ($action === 'save_guardian_log' && $user['role'] !== 'student') {
+        require_perm('studentsWrite');
+        $sid = (int) ($_POST['student_id'] ?? 0);
+        $person = trim((string) ($_POST['contact_person'] ?? ''));
+        $phone = trim((string) ($_POST['phone'] ?? ''));
+        $channel = in_array($_POST['channel'] ?? 'Call', ['Call', 'WhatsApp', 'Meeting', 'SMS', 'Email'], true) ? (string) $_POST['channel'] : 'Call';
+        $topic = in_array($_POST['topic'] ?? 'General', ['Attendance', 'Fees', 'Academics', 'Behavior', 'General'], true) ? (string) $_POST['topic'] : 'General';
+        $summary = trim((string) ($_POST['summary'] ?? ''));
+        $followUp = preg_match('/^\d{4}-\d{2}-\d{2}$/', (string) ($_POST['follow_up_date'] ?? '')) ? (string) $_POST['follow_up_date'] : '';
+        $status = in_array($_POST['status'] ?? 'Open', ['Open', 'Followed Up', 'Closed'], true) ? (string) $_POST['status'] : 'Open';
+        if ($sid <= 0 || $summary === '') {
+            flash('Select a student and enter a call/meeting summary.', 'warning');
+            redirect('index.php?tab=guardian_log');
+        }
+        if ($person === '') {
+            $stP = $pdo->prepare('SELECT fname, guardian_phone, phone FROM students WHERE id = ?');
+            $stP->execute([$sid]);
+            $sr = $stP->fetch();
+            $person = (string) ($sr['fname'] ?? 'Guardian');
+            if ($phone === '') $phone = (string) ($sr['guardian_phone'] ?: ($sr['phone'] ?? ''));
+        }
+        $pdo->prepare('INSERT INTO guardian_logs (student_id, contact_person, phone, channel, topic, summary, follow_up_date, status, logged_by, log_date) VALUES (?,?,?,?,?,?,?,?,?,?)')
+            ->execute([$sid, $person, $phone, $channel, $topic, $summary, $followUp, $status, $user['name'], today_iso()]);
+        log_activity("Logged guardian {$channel} for student #{$sid} ({$topic})", 'info');
+        flash('Guardian communication saved.', 'success');
+        redirect('index.php?tab=guardian_log');
+    }
+
+    if ($action === 'update_guardian_log_status' && $user['role'] !== 'student') {
+        require_perm('studentsWrite');
+        $id = (int) ($_POST['id'] ?? 0);
+        $status = in_array($_POST['status'] ?? 'Followed Up', ['Open', 'Followed Up', 'Closed'], true) ? (string) $_POST['status'] : 'Followed Up';
+        $pdo->prepare('UPDATE guardian_logs SET status = ? WHERE id = ?')->execute([$status, $id]);
+        flash('Communication status updated.', 'success');
+        redirect('index.php?tab=guardian_log');
+    }
+
+    if ($action === 'delete_guardian_log' && $user['role'] !== 'student') {
+        require_perm('studentsWrite');
+        $pdo->prepare('DELETE FROM guardian_logs WHERE id = ?')->execute([(int) ($_POST['id'] ?? 0)]);
+        flash('Guardian log entry deleted.', 'info');
+        redirect('index.php?tab=guardian_log');
     }
 
     flash('Action completed.', 'info');

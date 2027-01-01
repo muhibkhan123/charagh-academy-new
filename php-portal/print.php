@@ -714,6 +714,105 @@ if ($doc === 'receipt') {
       <div class="sig-row"><div>Placement Officer</div><div>Principal</div></div>
     </div>
     <?php $bodyHtml = ob_get_clean();
+} elseif ($doc === 'gatepass') {
+    if ($isStudent) {
+        http_response_code(403);
+        exit('Access denied.');
+    }
+    require_perm('attendanceRead');
+    $st = $pdo->prepare(
+        'SELECT g.*, s.name AS student_name, s.fname, s.category, s.batch, s.phone, s.guardian_phone
+         FROM gate_passes g
+         LEFT JOIN students s ON s.id = g.student_id
+         WHERE g.id = ? LIMIT 1'
+    );
+    $st->execute([$id]);
+    $gp = $st->fetch();
+    if (!$gp) {
+        http_response_code(404);
+        exit('Gate pass not found.');
+    }
+    $title = 'Gate Pass — ' . $gp['pass_no'];
+    ob_start(); ?>
+    <div class="doc-box" style="max-width:560px">
+      <div class="doc-header">
+        <img src="<?= e($settings['logo']) ?>" alt="" class="logo">
+        <div><h1><?= e($settings['name']) ?></h1><p><?= e($settings['address']) ?> · <?= e($settings['mobile']) ?></p></div>
+        <div class="badge">GATE PASS</div>
+      </div>
+      <div class="meta-grid">
+        <div><span>Pass No:</span> <strong class="mono"><?= e($gp['pass_no']) ?></strong></div>
+        <div><span>Type:</span> <strong><?= e($gp['pass_type']) ?></strong></div>
+        <div><span>Student:</span> <strong><?= e($gp['student_name'] ?: '#' . $gp['student_id']) ?></strong></div>
+        <div><span>Course / Batch:</span> <strong><?= e(($gp['category'] ?? '') . ' · ' . ($gp['batch'] ?? '')) ?></strong></div>
+        <div><span>Guardian:</span> <strong><?= e($gp['fname'] ?? '—') ?></strong></div>
+        <div><span>Contact:</span> <strong class="mono"><?= e($gp['guardian_phone'] ?: ($gp['phone'] ?? '—')) ?></strong></div>
+        <div><span>Date:</span> <strong class="mono"><?= e($gp['issued_date']) ?></strong></div>
+        <div><span>Exit / Return:</span> <strong class="mono"><?= e($gp['out_time']) ?> / <?= e($gp['actual_return'] ?: ($gp['expected_return'] ?: '—')) ?></strong></div>
+      </div>
+      <p style="font-size:13.5px;margin:12px 0"><strong>Reason:</strong> <?= e($gp['reason']) ?></p>
+      <p style="font-size:12px;color:#475569"><strong>Approved By:</strong> <?= e($gp['approved_by']) ?> &nbsp;·&nbsp; <strong>Guardian Notified:</strong> <?= (int) $gp['guardian_notified'] === 1 ? 'Yes' : 'No' ?> &nbsp;·&nbsp; <strong>Status:</strong> <?= e($gp['status']) ?></p>
+      <div class="sig-row"><div>Security / Gate Check</div><div>Authorized Signature</div></div>
+    </div>
+    <?php $bodyHtml = ob_get_clean();
+} elseif ($doc === 'transport') {
+    if ($isStudent) {
+        http_response_code(403);
+        exit('Access denied.');
+    }
+    require_perm('studentsRead');
+    $rStmt = $pdo->prepare('SELECT * FROM transport_routes WHERE id = ? LIMIT 1');
+    $rStmt->execute([$id]);
+    $route = $rStmt->fetch();
+    if (!$route) {
+        http_response_code(404);
+        exit('Transport route not found.');
+    }
+    $pStmt = $pdo->prepare(
+        "SELECT a.*, s.name AS student_name, s.category, s.phone, s.guardian_phone
+         FROM transport_allocations a
+         LEFT JOIN students s ON s.id = a.student_id
+         WHERE a.route_id = ? AND a.status = 'Active'
+         ORDER BY a.stop_name ASC, s.name ASC"
+    );
+    $pStmt->execute([$id]);
+    $passengers = $pStmt->fetchAll();
+    $title = 'Transport Manifest — ' . $route['route_name'];
+    ob_start(); ?>
+    <div class="doc-box">
+      <div class="doc-header">
+        <img src="<?= e($settings['logo']) ?>" alt="" class="logo">
+        <div><h1><?= e($settings['name']) ?></h1><p><?= e($settings['address']) ?> · <?= e($settings['mobile']) ?></p></div>
+        <div class="badge">ROUTE MANIFEST</div>
+      </div>
+      <div class="meta-grid">
+        <div><span>Route:</span> <strong><?= e($route['route_name']) ?></strong></div>
+        <div><span>Vehicle:</span> <strong class="mono"><?= e($route['vehicle_no'] ?: '—') ?></strong></div>
+        <div><span>Driver:</span> <strong><?= e($route['driver_name'] ?: '—') ?></strong></div>
+        <div><span>Driver Phone:</span> <strong class="mono"><?= e($route['driver_phone'] ?: '—') ?></strong></div>
+        <div><span>Departure:</span> <strong class="mono"><?= e($route['departure_time']) ?></strong></div>
+        <div><span>Seats Filled:</span> <strong><?= e(count($passengers)) ?> / <?= e($route['capacity']) ?></strong></div>
+      </div>
+      <table class="tbl">
+        <thead><tr><th>#</th><th>Student</th><th>Course</th><th>Pickup Stop</th><th>Contact</th><th class="num">Fee / Mo</th></tr></thead>
+        <tbody>
+          <?php if (!$passengers): ?>
+            <tr><td colspan="6">No active students assigned to this route.</td></tr>
+          <?php else: foreach ($passengers as $idx => $p): ?>
+            <tr>
+              <td class="mono"><?= e($idx + 1) ?></td>
+              <td><strong><?= e($p['student_name'] ?: '#' . $p['student_id']) ?></strong></td>
+              <td><?= e($p['category'] ?? '') ?></td>
+              <td><?= e($p['stop_name'] ?: '—') ?></td>
+              <td class="mono"><?= e($p['guardian_phone'] ?: ($p['phone'] ?? '—')) ?></td>
+              <td class="num"><?= e(fmt_rs($p['monthly_fee'])) ?></td>
+            </tr>
+          <?php endforeach; endif; ?>
+        </tbody>
+      </table>
+      <div class="sig-row"><div>Driver Signature</div><div>Transport Coordinator</div></div>
+    </div>
+    <?php $bodyHtml = ob_get_clean();
 } else {
     http_response_code(400);
     exit('Unknown printable document.');

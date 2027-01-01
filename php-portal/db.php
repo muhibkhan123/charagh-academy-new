@@ -494,6 +494,92 @@ function ensure_schema(): void
             status VARCHAR(25) NOT NULL DEFAULT 'Scheduled',
             instructions TEXT DEFAULT ''
         )",
+        "CREATE TABLE IF NOT EXISTS gate_passes (
+            id {$autoInc},
+            pass_no VARCHAR(40) NOT NULL UNIQUE,
+            student_id INT NOT NULL,
+            pass_type VARCHAR(30) NOT NULL DEFAULT 'Early Leave',
+            issued_date VARCHAR(20) NOT NULL,
+            out_time VARCHAR(10) DEFAULT '',
+            expected_return VARCHAR(10) DEFAULT '',
+            actual_return VARCHAR(10) DEFAULT '',
+            reason TEXT DEFAULT '',
+            approved_by VARCHAR(120) NOT NULL,
+            guardian_notified INT NOT NULL DEFAULT 0,
+            status VARCHAR(20) NOT NULL DEFAULT 'Open'
+        )",
+        "CREATE TABLE IF NOT EXISTS transport_routes (
+            id {$autoInc},
+            route_name VARCHAR(140) NOT NULL,
+            vehicle_no VARCHAR(40) DEFAULT '',
+            driver_name VARCHAR(120) DEFAULT '',
+            driver_phone VARCHAR(40) DEFAULT '',
+            departure_time VARCHAR(10) DEFAULT '08:00',
+            monthly_fee DECIMAL(12,2) NOT NULL DEFAULT 0,
+            capacity INT NOT NULL DEFAULT 18,
+            stops TEXT DEFAULT '',
+            active INT NOT NULL DEFAULT 1
+        )",
+        "CREATE TABLE IF NOT EXISTS transport_allocations (
+            id {$autoInc},
+            route_id INT NOT NULL,
+            student_id INT NOT NULL,
+            stop_name VARCHAR(120) DEFAULT '',
+            monthly_fee DECIMAL(12,2) NOT NULL DEFAULT 0,
+            start_date VARCHAR(20) NOT NULL,
+            status VARCHAR(20) NOT NULL DEFAULT 'Active',
+            note TEXT DEFAULT ''
+        )",
+        "CREATE TABLE IF NOT EXISTS syllabus_units (
+            id {$autoInc},
+            course VARCHAR(150) NOT NULL,
+            unit_no INT NOT NULL DEFAULT 1,
+            title VARCHAR(180) NOT NULL,
+            topics TEXT DEFAULT '',
+            planned_hours DECIMAL(6,1) NOT NULL DEFAULT 4.0,
+            instructor VARCHAR(120) DEFAULT '',
+            target_date VARCHAR(20) DEFAULT '',
+            status VARCHAR(25) NOT NULL DEFAULT 'Pending',
+            completed_date VARCHAR(20) DEFAULT '',
+            resources_url VARCHAR(300) DEFAULT ''
+        )",
+        "CREATE TABLE IF NOT EXISTS store_items (
+            id {$autoInc},
+            sku VARCHAR(50) NOT NULL UNIQUE,
+            name VARCHAR(160) NOT NULL,
+            category VARCHAR(60) NOT NULL DEFAULT 'Books',
+            unit_price DECIMAL(12,2) NOT NULL DEFAULT 0,
+            stock_qty INT NOT NULL DEFAULT 0,
+            reorder_level INT NOT NULL DEFAULT 5,
+            supplier VARCHAR(140) DEFAULT '',
+            updated_at VARCHAR(30) NOT NULL
+        )",
+        "CREATE TABLE IF NOT EXISTS store_sales (
+            id {$autoInc},
+            receipt_no VARCHAR(50) NOT NULL,
+            item_id INT NOT NULL,
+            student_id INT DEFAULT NULL,
+            qty INT NOT NULL DEFAULT 1,
+            unit_price DECIMAL(12,2) NOT NULL DEFAULT 0,
+            total_amount DECIMAL(12,2) NOT NULL DEFAULT 0,
+            sale_type VARCHAR(20) NOT NULL DEFAULT 'Sale',
+            sale_date VARCHAR(20) NOT NULL,
+            sold_by VARCHAR(120) NOT NULL,
+            note TEXT DEFAULT ''
+        )",
+        "CREATE TABLE IF NOT EXISTS guardian_logs (
+            id {$autoInc},
+            student_id INT NOT NULL,
+            contact_person VARCHAR(120) NOT NULL,
+            phone VARCHAR(40) DEFAULT '',
+            channel VARCHAR(30) NOT NULL DEFAULT 'Call',
+            topic VARCHAR(40) NOT NULL DEFAULT 'General',
+            summary TEXT NOT NULL,
+            follow_up_date VARCHAR(20) DEFAULT '',
+            status VARCHAR(25) NOT NULL DEFAULT 'Open',
+            logged_by VARCHAR(120) NOT NULL,
+            log_date VARCHAR(20) NOT NULL
+        )",
     ];
 
     foreach ($queries as $sql) {
@@ -720,5 +806,29 @@ function seed_sample_data(): void
         $al = $pdo->prepare('INSERT INTO alumni (student_id, name, course, graduation_year, employer, role_title, employment_status, package_monthly, city, phone, email, placed_date, notes) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)');
         $al->execute([null, 'Hassan Ali', 'English Language', date('Y', strtotime('-1 year')), 'Apex Call Solutions', 'Team Lead', 'Employed', 65000, 'Islamabad', '0310-1234567', '', $today, 'Completed spoken fluency & interview prep.']);
         $al->execute([null, 'Fatima Zahra', 'Graphic Design', date('Y', strtotime('-1 year')), 'Freelance Studio', 'Brand Designer', 'Self-Employed', 80000, 'Bannu', '0315-7654321', '', $today, 'Top-rated freelance identity designer.']);
+    }
+
+    if ((int) $pdo->query('SELECT COUNT(*) FROM transport_routes')->fetchColumn() === 0) {
+        $tr = $pdo->prepare('INSERT INTO transport_routes (route_name, vehicle_no, driver_name, driver_phone, departure_time, monthly_fee, capacity, stops, active) VALUES (?,?,?,?,?,?,?,?,?)');
+        $tr->execute(['Route A — City Center Loop', 'BNA-402', 'Imran Khan', '0304-5559901', '07:45', 2500, 18, 'Town Hall, Main Chowk, Railway Road, Campus', 1]);
+        $tr->execute(['Route B — Cantt Express', 'BNA-718', 'Nadeem Shah', '0305-5559902', '08:00', 3000, 16, 'Cantt Gate, Stadium Road, College Stop, Campus', 1]);
+    }
+
+    if ((int) $pdo->query('SELECT COUNT(*) FROM syllabus_units')->fetchColumn() === 0) {
+        $sy = $pdo->prepare('INSERT INTO syllabus_units (course, unit_no, title, topics, planned_hours, instructor, target_date, status, completed_date, resources_url) VALUES (?,?,?,?,?,?,?,?,?,?)');
+        $sy->execute(['Computer Science', 1, 'Computer Fundamentals & OS', 'Hardware, Windows shortcuts, file management, safety.', 6, 'Sir Kamran', $today, 'Completed', $today, '']);
+        $sy->execute(['Computer Science', 2, 'MS Office Automation', 'Word formatting, Excel formulas, PowerPoint decks.', 12, 'Sir Kamran', date('Y-m-d', strtotime('+14 days')), 'In Progress', '', '']);
+        $sy->execute(['Computer Science', 3, 'Web Basics (HTML & CSS)', 'Semantic pages, layouts, responsive styling.', 16, 'Sir Kamran', date('Y-m-d', strtotime('+45 days')), 'Pending', '', '']);
+        $sy->execute(['English Language', 1, 'Core Grammar & Tenses', 'Sentence patterns, 12 tenses, common corrections.', 10, 'Ms. Sana', $today, 'Completed', $today, '']);
+        $sy->execute(['English Language', 2, 'Spoken Fluency & Roleplay', 'Daily dialogues, presentations, interview prep.', 14, 'Ms. Sana', date('Y-m-d', strtotime('+21 days')), 'In Progress', '', '']);
+    }
+
+    if ((int) $pdo->query('SELECT COUNT(*) FROM store_items')->fetchColumn() === 0) {
+        $si = $pdo->prepare('INSERT INTO store_items (sku, name, category, unit_price, stock_qty, reorder_level, supplier, updated_at) VALUES (?,?,?,?,?,?,?,?)');
+        $now = date('Y-m-d H:i:s');
+        $si->execute(['TCA-BK-01', 'English Fluency Workbook', 'Books', 450, 28, 8, 'Academy Press', $now]);
+        $si->execute(['TCA-BK-02', 'IT Fundamentals Lab Manual', 'Books', 600, 18, 6, 'TechPrint', $now]);
+        $si->execute(['TCA-ST-01', 'Official Academy Notebook', 'Stationery', 180, 4, 10, 'City Stationers', $now]);
+        $si->execute(['TCA-CR-01', 'ID Card Lanyard & Holder', 'Uniform', 150, 35, 10, 'Campus Store', $now]);
     }
 }
