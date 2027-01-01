@@ -17,7 +17,7 @@ function fail(string $msg): void { global $failed; $failed++; echo "[FAIL] {$msg
 // 1. Required files & security hardening
 $required = [
     'config.php', 'db.php', 'actions.php', 'index.php', 'website.php',
-    'apply.php', 'verify.php', 'kiosk.php', 'api-docs.php', 'sitemap.php', 'robots.txt',
+    'apply.php', 'verify.php', 'kiosk.php', 'sitemap.php', 'robots.txt',
     'manifest.json', '.htaccess', 'schema.mysql.sql',
     'data/.htaccess', 'uploads/.htaccess', 'uploads/gallery/.htaccess',
     'assets/logo.png', 'assets/logo-192.png',

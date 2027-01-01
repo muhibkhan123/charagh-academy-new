@@ -10,7 +10,6 @@ Disallow: /data/
 Disallow: /kiosk.php
 Disallow: /print.php
 Disallow: /qa_check.php
-Disallow: /api-docs.php
 Disallow: /index.php?login=admin
 Disallow: /index.php?tab=
 

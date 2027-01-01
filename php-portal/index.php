@@ -351,9 +351,6 @@ if ($user) {
             <?php if ($bCount > 0): ?><span class="nav-badge"><?= e($bCount) ?></span><?php endif; ?>
           </a>
         <?php endforeach; ?>
-        <?php if ($user['role'] === 'super_admin'): ?>
-          <a href="api-docs.php"><span>API Docs</span></a>
-        <?php endif; ?>
       </nav>
       <div class="side-foot">
         <div style="font-weight:700;color:#fff"><?= e($user['name']) ?></div>
