@@ -18,7 +18,13 @@ A complete, standalone **PHP 8+ (PDO)** edition of **The Charagh Academy Portal*
   - Notice Board with add/edit/delete, pinning, targeting, and printable notices
   - Settings & Administration with Academy Profile, Courses (add/edit/delete), Staff Accounts (activate/disable, password reset, 21-toggle RBAC permissions), and **JSON Backup Export + Transactional Restore/Import**
   - Global **`Ctrl+K` Command Palette** with live AJAX search across students, inquiries, and receipts
-  - Student Self-Service Portal with **timed quizzes**, post-quiz **answer review**, attendance history, installments, receipts, assignments, ID card, transcript & certificate
+  - Student Self-Service Portal with **timed quizzes**, post-quiz **answer review**, attendance history, **leave requests**, upcoming events, **verified certificates**, installments, fee statement, receipts, assignments, ID card & transcript
+  - **Certificates & Public Verification Portal (`verify.php`)** with serial-tracked `TCA-CERT-...` registry and revoke/restore controls
+  - **Student Photo Uploads** (`uploads/` protected against script execution, MIME-validated, shown in directory, student portal & printable ID cards)
+  - **Bulk CSV Student Import** with sample template download & automatic portal logins
+  - **Staff Attendance & Payroll Sync** (counts monthly absent days and recalculates net salaries)
+  - **Bulk Monthly Installment Generator**, printable **Fee Account Statements** (`print.php?doc=statement`), and **Blank Attendance Sheets** (`print.php?doc=sheet`)
+  - **Academic Calendar**, **Dashboard At-Risk Student Alerts**, live **Sidebar Notification Badges**, **Light/Dark Mode toggle**, and **Brute-Force Login Rate Limiting**
   - Apache `.htaccess` hardening and PWA `manifest.json`
 
 ## Quick Run (Local PHP CLI — SQLite)

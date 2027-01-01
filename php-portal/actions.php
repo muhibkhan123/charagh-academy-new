@@ -83,8 +83,9 @@ function handle_export_get(): void
         $tables = [
             'settings', 'courses', 'students', 'inquiries', 'fee_payments',
             'installments', 'attendance', 'timetable', 'assignments', 'submissions',
-            'study_materials', 'staff_profiles', 'payroll_records', 'recurring_expenses',
-            'mcq_bank', 'tests', 'test_results', 'transactions', 'notices', 'audit_logs',
+            'study_materials', 'staff_profiles', 'staff_attendance', 'payroll_records',
+            'recurring_expenses', 'mcq_bank', 'tests', 'test_results', 'transactions',
+            'notices', 'leave_requests', 'certificate_issues', 'calendar_events', 'audit_logs',
         ];
         $payload = ['backupDate' => date('c')];
         foreach ($tables as $t) {
@@ -113,6 +114,9 @@ function handle_export_get(): void
                     $s['total_fee'], $s['discount'], $s['paid'], student_arrears($s), $s['status'], $s['enroll_date'],
                 ]));
             }
+        } elseif ($type === 'students_template') {
+            fputcsv($out, ['name', 'fname', 'phone', 'guardian_phone', 'gender', 'category', 'duration', 'batch', 'total_fee', 'discount', 'paid', 'enroll_date']);
+            fputcsv($out, ['Sample Student', 'Father Name', '0300-1234567', '0300-7654321', 'Male', 'Computer Science', '3 Months', 'Morning', '18000', '0', '5000', today_iso()]);
         } elseif ($type === 'fees') {
             require_perm('feesRead');
             fputcsv($out, ['Receipt', 'Date', 'Student ID', 'Student', 'Course', 'Method', 'Amount', 'Arrears After']);
@@ -193,17 +197,25 @@ function handle_post_action(): void
         redirect('index.php?tab=dashboard');
     }
 
-    // --- AUTH ---
+    // --- AUTH (with brute-force rate limiting) ---
     if ($action === 'login') {
         $username = strtolower(trim((string) ($_POST['username'] ?? '')));
         $password = (string) ($_POST['password'] ?? '');
+        if ($username !== '' && is_login_locked($username)) {
+            flash('Too many failed sign-in attempts. Please wait 10 minutes and try again.', 'error');
+            redirect('index.php');
+        }
         $stmt = $pdo->prepare('SELECT * FROM users WHERE LOWER(username) = ? AND active = 1 LIMIT 1');
         $stmt->execute([$username]);
         $user = $stmt->fetch();
         if (!$user || !password_verify($password, (string) $user['password_hash'])) {
+            if ($username !== '') {
+                record_failed_login($username);
+            }
             flash('Invalid username or password.', 'error');
             redirect('index.php');
         }
+        clear_failed_logins($username);
         session_regenerate_id(true);
         $_SESSION['user_id'] = (int) $user['id'];
         log_activity('Signed into portal.', 'success', $user['username']);
@@ -325,14 +337,29 @@ function handle_post_action(): void
             redirect($back);
         }
 
+        $uploadedPhoto = null;
+        if (!empty($_FILES['photo']) && ($_FILES['photo']['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_NO_FILE) {
+            try {
+                $uploadedPhoto = upload_student_photo($_FILES['photo']);
+            } catch (Throwable $ex) {
+                flash($ex->getMessage(), 'error');
+                redirect('index.php?tab=students');
+            }
+        }
+
         if ($id > 0) {
-            $stmt = $pdo->prepare('UPDATE students SET name=?, fname=?, phone=?, guardian_phone=?, cnic=?, address=?, gender=?, category=?, duration=?, batch=?, total_fee=?, discount=?, paid=?, enroll_date=?, status=?, notes=? WHERE id=?');
-            $stmt->execute([$name, $fname, $phone, $guardianPhone, $cnic, $address, $gender, $category, $duration, $batch, $totalFee, $discount, $paid, $enrollDate, $status, $notes, $id]);
+            if ($uploadedPhoto !== null) {
+                $stmt = $pdo->prepare('UPDATE students SET name=?, fname=?, phone=?, guardian_phone=?, cnic=?, address=?, gender=?, category=?, duration=?, batch=?, total_fee=?, discount=?, paid=?, enroll_date=?, status=?, notes=?, photo=? WHERE id=?');
+                $stmt->execute([$name, $fname, $phone, $guardianPhone, $cnic, $address, $gender, $category, $duration, $batch, $totalFee, $discount, $paid, $enrollDate, $status, $notes, $uploadedPhoto, $id]);
+            } else {
+                $stmt = $pdo->prepare('UPDATE students SET name=?, fname=?, phone=?, guardian_phone=?, cnic=?, address=?, gender=?, category=?, duration=?, batch=?, total_fee=?, discount=?, paid=?, enroll_date=?, status=?, notes=? WHERE id=?');
+                $stmt->execute([$name, $fname, $phone, $guardianPhone, $cnic, $address, $gender, $category, $duration, $batch, $totalFee, $discount, $paid, $enrollDate, $status, $notes, $id]);
+            }
             log_activity("Updated student #{$id}: {$name}", 'info');
             flash('Student record updated.', 'success');
         } else {
-            $stmt = $pdo->prepare('INSERT INTO students (name, fname, phone, guardian_phone, cnic, address, gender, category, duration, batch, total_fee, discount, paid, enroll_date, status, notes) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)');
-            $stmt->execute([$name, $fname, $phone, $guardianPhone, $cnic, $address, $gender, $category, $duration, $batch, $totalFee, $discount, $paid, $enrollDate, $status, $notes]);
+            $stmt = $pdo->prepare('INSERT INTO students (name, fname, phone, guardian_phone, cnic, address, gender, category, duration, batch, total_fee, discount, paid, enroll_date, status, notes, photo) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)');
+            $stmt->execute([$name, $fname, $phone, $guardianPhone, $cnic, $address, $gender, $category, $duration, $batch, $totalFee, $discount, $paid, $enrollDate, $status, $notes, $uploadedPhoto ?? '']);
             $newId = (int) $pdo->lastInsertId();
             $initialPass = $portalPass !== '' ? $portalPass : bin2hex(random_bytes(4));
             $uname = "std_{$newId}";
@@ -1077,7 +1104,7 @@ function handle_post_action(): void
         $whitelist = [
             'settings' => ['setting_key', 'setting_value'],
             'courses' => ['id', 'name', 'default_fee', 'duration', 'schedule', 'instructor', 'description'],
-            'students' => ['id', 'name', 'fname', 'phone', 'guardian_phone', 'cnic', 'address', 'gender', 'category', 'duration', 'batch', 'total_fee', 'discount', 'paid', 'enroll_date', 'status', 'notes'],
+            'students' => ['id', 'name', 'fname', 'phone', 'guardian_phone', 'cnic', 'address', 'gender', 'category', 'duration', 'batch', 'total_fee', 'discount', 'paid', 'enroll_date', 'status', 'notes', 'photo'],
             'inquiries' => ['id', 'name', 'phone', 'email', 'course', 'source', 'status', 'follow_up_date', 'created_date', 'notes', 'assigned_to', 'converted_student_id'],
             'fee_payments' => ['id', 'receipt_no', 'student_id', 'student_name', 'course', 'amount', 'method', 'pay_date', 'note', 'received_by', 'arrears_after'],
             'installments' => ['id', 'student_id', 'label', 'amount', 'due_date', 'status', 'paid_date', 'receipt_no'],
@@ -1087,6 +1114,7 @@ function handle_post_action(): void
             'submissions' => ['id', 'assignment_id', 'student_id', 'submitted_date', 'content', 'link_url', 'marks', 'feedback', 'graded_by', 'status'],
             'study_materials' => ['id', 'title', 'course', 'mat_type', 'description', 'url', 'uploaded_by', 'mat_date'],
             'staff_profiles' => ['id', 'name', 'designation', 'department', 'phone', 'cnic', 'joining_date', 'monthly_salary', 'bank_details', 'active'],
+            'staff_attendance' => ['id', 'att_date', 'staff_id', 'status', 'note', 'marked_by'],
             'payroll_records' => ['id', 'slip_no', 'staff_id', 'staff_name', 'designation', 'pay_month', 'base_salary', 'bonus', 'deductions', 'absent_days', 'net_salary', 'status', 'paid_date', 'method', 'note'],
             'recurring_expenses' => ['id', 'title', 'category', 'amount', 'day_of_month', 'last_posted_month'],
             'mcq_bank' => ['id', 'subject', 'question', 'options_json', 'correct_idx'],
@@ -1094,6 +1122,9 @@ function handle_post_action(): void
             'test_results' => ['id', 'test_id', 'test_title', 'student_id', 'score', 'total', 'speech_marks', 'total_speech_max', 'speech_category', 'speech_description', 'res_date', 'answers_json'],
             'transactions' => ['id', 'tx_type', 'amount', 'category', 'description', 'tx_date', 'reference_receipt'],
             'notices' => ['id', 'title', 'body', 'audience', 'target_course', 'priority', 'pinned', 'notice_date', 'author'],
+            'leave_requests' => ['id', 'student_id', 'from_date', 'to_date', 'reason', 'status', 'reviewed_by', 'review_note', 'created_date'],
+            'certificate_issues' => ['id', 'cert_no', 'student_id', 'student_name', 'fname', 'course', 'duration', 'grade', 'percentage', 'issue_date', 'issued_by', 'status'],
+            'calendar_events' => ['id', 'event_date', 'title', 'event_type', 'course', 'description', 'created_by'],
             'audit_logs' => ['id', 'action', 'actor', 'log_time', 'log_type'],
         ];
         $restoredTables = 0;
@@ -1131,6 +1162,237 @@ function handle_post_action(): void
             flash('Backup restore failed. Existing data is unchanged.', 'error');
         }
         redirect('index.php?tab=settings&sub=backup');
+    }
+
+    // --- ADVANCED FEATURES: CSV IMPORT, STAFF ATTENDANCE, LEAVES, CERTIFICATES, BULK FEES, CALENDAR ---
+    if ($action === 'import_students_csv') {
+        require_perm('studentsWrite');
+        if (empty($_FILES['csv_file']) || ($_FILES['csv_file']['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_OK) {
+            flash('Please choose a valid CSV file.', 'error');
+            redirect('index.php?tab=students');
+        }
+        if ((int) $_FILES['csv_file']['size'] > 2 * 1024 * 1024) {
+            flash('CSV file exceeds 2 MB limit.', 'error');
+            redirect('index.php?tab=students');
+        }
+        $fh = fopen((string) $_FILES['csv_file']['tmp_name'], 'r');
+        if (!$fh) {
+            flash('Could not read CSV file.', 'error');
+            redirect('index.php?tab=students');
+        }
+        $header = fgetcsv($fh);
+        if (!$header || count($header) < 2) {
+            fclose($fh);
+            flash('CSV file appears empty or missing header row.', 'error');
+            redirect('index.php?tab=students');
+        }
+        $cols = array_map(static fn($h) => strtolower(trim(ltrim((string) $h, "\xEF\xBB\xBF"))), $header);
+        $imported = 0;
+        $skipped = 0;
+        while (($row = fgetcsv($fh)) !== false) {
+            if (count($row) < 2) { $skipped++; continue; }
+            $map = [];
+            foreach ($cols as $i => $key) {
+                $map[$key] = trim((string) ($row[$i] ?? ''));
+            }
+            $name = $map['name'] ?? '';
+            if ($name === '') { $skipped++; continue; }
+            $fname = ($map['fname'] ?? '') !== '' ? $map['fname'] : 'Guardian';
+            $phone = $map['phone'] ?? '';
+            $gPhone = $map['guardian_phone'] ?? '';
+            $gender = in_array($map['gender'] ?? 'Male', ['Male', 'Female', 'Other'], true) ? $map['gender'] : 'Male';
+            $course = ($map['category'] ?? '') !== '' ? $map['category'] : 'Computer Science';
+            $duration = ($map['duration'] ?? '') !== '' ? $map['duration'] : '3 Months';
+            $batch = in_array($map['batch'] ?? 'Morning', ['Morning', 'Afternoon', 'Evening', 'Weekend'], true) ? $map['batch'] : 'Morning';
+            $totalFee = max(0.0, (float) ($map['total_fee'] ?? 0));
+            $discount = max(0.0, (float) ($map['discount'] ?? 0));
+            $paid = max(0.0, (float) ($map['paid'] ?? 0));
+            $enrollDate = preg_match('/^\d{4}-\d{2}-\d{2}$/', $map['enroll_date'] ?? '') ? $map['enroll_date'] : today_iso();
+
+            $pdo->prepare('INSERT INTO students (name, fname, phone, guardian_phone, gender, category, duration, batch, total_fee, discount, paid, enroll_date, status) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)')
+                ->execute([$name, $fname, $phone, $gPhone, $gender, $course, $duration, $batch, $totalFee, $discount, $paid, $enrollDate, 'Active']);
+            $newId = (int) $pdo->lastInsertId();
+            $tempPass = bin2hex(random_bytes(4));
+            $pdo->prepare('INSERT INTO users (username, password_hash, role, name, phone, student_id, active) VALUES (?,?,?,?,?,?,1)')
+                ->execute(["std_{$newId}", password_hash($tempPass, PASSWORD_DEFAULT), 'student', $name, $phone, $newId]);
+            $imported++;
+        }
+        fclose($fh);
+        log_activity("Bulk imported {$imported} student(s) via CSV ({$skipped} skipped).", 'success');
+        flash("Imported {$imported} student(s) successfully ({$skipped} skipped). Reset student portal passwords individually as needed.", 'success');
+        redirect('index.php?tab=students');
+    }
+
+    if ($action === 'save_staff_attendance') {
+        require_perm('hrWrite');
+        $date = preg_match('/^\d{4}-\d{2}-\d{2}$/', (string) ($_POST['att_date'] ?? '')) ? (string) $_POST['att_date'] : today_iso();
+        $statuses = (array) ($_POST['status'] ?? []);
+        $notes = (array) ($_POST['note'] ?? []);
+        $driver = $pdo->getAttribute(PDO::ATTR_DRIVER_NAME);
+        $sql = $driver === 'mysql'
+            ? 'REPLACE INTO staff_attendance (id, att_date, staff_id, status, note, marked_by) VALUES (?,?,?,?,?,?)'
+            : 'INSERT OR REPLACE INTO staff_attendance (id, att_date, staff_id, status, note, marked_by) VALUES (?,?,?,?,?,?)';
+        $stmt = $pdo->prepare($sql);
+        $count = 0;
+        foreach ($statuses as $stId => $stVal) {
+            if (!in_array($stVal, ['Present', 'Absent', 'Late', 'Leave'], true)) continue;
+            $sidInt = (int) $stId;
+            $stmt->execute(["{$date}_{$sidInt}", $date, $sidInt, $stVal, trim((string) ($notes[$stId] ?? '')), $user['name']]);
+            $count++;
+        }
+        log_activity("Marked staff attendance for {$count} staff member(s) on {$date}.", 'success');
+        flash("Saved staff attendance for {$count} staff member(s).", 'success');
+        redirect('index.php?tab=hr_payroll&sub=attendance&date=' . urlencode($date));
+    }
+
+    if ($action === 'sync_payroll_attendance') {
+        require_perm('hrWrite');
+        $month = preg_match('/^\d{4}-\d{2}$/', (string) ($_POST['pay_month'] ?? '')) ? (string) $_POST['pay_month'] : current_month();
+        $stmt = $pdo->prepare("SELECT * FROM payroll_records WHERE pay_month = ? AND status = 'Pending'");
+        $stmt->execute([$month]);
+        $updated = 0;
+        foreach ($stmt->fetchAll() as $rec) {
+            $abStmt = $pdo->prepare("SELECT COUNT(*) FROM staff_attendance WHERE staff_id = ? AND att_date LIKE ? AND status = 'Absent'");
+            $abStmt->execute([(int) $rec['staff_id'], $month . '%']);
+            $absent = (int) $abStmt->fetchColumn();
+            $absentCut = $absent > 0 ? round(((float) $rec['base_salary'] / 30) * $absent) : 0;
+            $net = max(0.0, (float) $rec['base_salary'] + (float) $rec['bonus'] - (float) $rec['deductions'] - $absentCut);
+            $pdo->prepare('UPDATE payroll_records SET absent_days = ?, net_salary = ? WHERE id = ?')->execute([$absent, $net, (int) $rec['id']]);
+            $updated++;
+        }
+        flash("Synced attendance absent days into {$updated} pending salary slip(s).", 'success');
+        redirect('index.php?tab=hr_payroll&month=' . urlencode($month));
+    }
+
+    if ($action === 'student_submit_leave' && $user['role'] === 'student') {
+        $from = trim((string) ($_POST['from_date'] ?? ''));
+        $to = trim((string) ($_POST['to_date'] ?? ''));
+        $reason = trim((string) ($_POST['reason'] ?? ''));
+        if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $from) || !preg_match('/^\d{4}-\d{2}-\d{2}$/', $to) || $to < $from || $reason === '') {
+            flash('Please enter valid leave dates and a reason.', 'warning');
+            redirect('index.php?tab=student_portal');
+        }
+        $pdo->prepare('INSERT INTO leave_requests (student_id, from_date, to_date, reason, status, created_date) VALUES (?,?,?,?,?,?)')
+            ->execute([(int) $user['student_id'], $from, $to, $reason, 'Pending', today_iso()]);
+        log_activity("Submitted leave request ({$from} to {$to}).", 'info');
+        flash('Leave request submitted for review.', 'success');
+        redirect('index.php?tab=student_portal');
+    }
+
+    if ($action === 'review_leave_request') {
+        require_perm('attendanceWrite');
+        $id = (int) ($_POST['id'] ?? 0);
+        $decision = ($_POST['decision'] ?? '') === 'Approved' ? 'Approved' : 'Rejected';
+        $note = trim((string) ($_POST['review_note'] ?? ''));
+        $stmt = $pdo->prepare('SELECT * FROM leave_requests WHERE id = ?');
+        $stmt->execute([$id]);
+        $lr = $stmt->fetch();
+        if ($lr && $lr['status'] === 'Pending') {
+            $pdo->prepare('UPDATE leave_requests SET status = ?, reviewed_by = ?, review_note = ? WHERE id = ?')
+                ->execute([$decision, $user['name'], $note, $id]);
+            if ($decision === 'Approved') {
+                $st = $pdo->prepare('SELECT category FROM students WHERE id = ?');
+                $st->execute([(int) $lr['student_id']]);
+                $course = (string) $st->fetchColumn();
+                $driver = $pdo->getAttribute(PDO::ATTR_DRIVER_NAME);
+                $attSql = $driver === 'mysql'
+                    ? 'REPLACE INTO attendance (id, att_date, student_id, course, status, note, marked_by) VALUES (?,?,?,?,?,?,?)'
+                    : 'INSERT OR REPLACE INTO attendance (id, att_date, student_id, course, status, note, marked_by) VALUES (?,?,?,?,?,?,?)';
+                $attIns = $pdo->prepare($attSql);
+                $cur = strtotime((string) $lr['from_date']);
+                $end = strtotime((string) $lr['to_date']);
+                $days = 0;
+                while ($cur !== false && $end !== false && $cur <= $end && $days < 31) {
+                    $d = date('Y-m-d', $cur);
+                    $attIns->execute(["{$d}_{$lr['student_id']}", $d, (int) $lr['student_id'], $course, 'Leave', 'Approved leave: ' . $lr['reason'], $user['name']]);
+                    $cur = strtotime('+1 day', $cur);
+                    $days++;
+                }
+            }
+            log_activity("Marked leave request #{$id} as {$decision}.", 'info');
+            flash("Leave request {$decision}." . ($decision === 'Approved' ? ' Attendance marked as Leave.' : ''), 'success');
+        }
+        redirect('index.php?tab=attendance&sub=leaves');
+    }
+
+    if ($action === 'issue_certificate') {
+        require_perm('studentsWrite');
+        $sid = (int) ($_POST['student_id'] ?? 0);
+        $stmt = $pdo->prepare('SELECT * FROM students WHERE id = ?');
+        $stmt->execute([$sid]);
+        $s = $stmt->fetch();
+        if (!$s) {
+            flash('Student not found.', 'error');
+            redirect('index.php?tab=certificates');
+        }
+        $rs = $pdo->prepare('SELECT SUM(score + speech_marks) AS got, SUM(total + total_speech_max) AS mx FROM test_results WHERE student_id = ?');
+        $rs->execute([$sid]);
+        $totRow = $rs->fetch();
+        $mx = (float) ($totRow['mx'] ?? 0);
+        $pct = $mx > 0 ? round(((float) ($totRow['got'] ?? 0) / $mx) * 100, 1) : 100.0;
+        [$grade] = $mx > 0 ? grade_for_pct($pct) : ['Pass'];
+        $certNo = 'TCA-CERT-' . date('Ymd') . '-' . strtoupper(bin2hex(random_bytes(3)));
+        $pdo->prepare('INSERT INTO certificate_issues (cert_no, student_id, student_name, fname, course, duration, grade, percentage, issue_date, issued_by, status) VALUES (?,?,?,?,?,?,?,?,?,?,?)')
+            ->execute([$certNo, $sid, $s['name'], $s['fname'], $s['category'], $s['duration'], $grade, $pct, today_iso(), $user['name'], 'Active']);
+        log_activity("Issued certificate {$certNo} to {$s['name']}", 'success');
+        flash("Certificate issued! Serial: {$certNo}", 'success');
+        redirect('index.php?tab=certificates');
+    }
+
+    if ($action === 'toggle_certificate_status') {
+        require_perm('studentsWrite');
+        $id = (int) ($_POST['id'] ?? 0);
+        $pdo->prepare("UPDATE certificate_issues SET status = CASE WHEN status = 'Active' THEN 'Revoked' ELSE 'Active' END WHERE id = ?")->execute([$id]);
+        flash('Certificate status updated.', 'info');
+        redirect('index.php?tab=certificates');
+    }
+
+    if ($action === 'bulk_generate_installments') {
+        require_perm('feesWrite');
+        $course = trim((string) ($_POST['course'] ?? ''));
+        $label = trim((string) ($_POST['label'] ?? 'Monthly Tuition'));
+        $amount = max(1.0, (float) ($_POST['amount'] ?? 0));
+        $dueDate = preg_match('/^\d{4}-\d{2}-\d{2}$/', (string) ($_POST['due_date'] ?? '')) ? (string) $_POST['due_date'] : today_iso();
+
+        $sql = "SELECT id FROM students WHERE status = 'Active'";
+        $params = [];
+        if ($course !== '') {
+            $sql .= ' AND category = ?';
+            $params[] = $course;
+        }
+        $st = $pdo->prepare($sql);
+        $st->execute($params);
+        $created = 0;
+        $chk = $pdo->prepare('SELECT COUNT(*) FROM installments WHERE student_id = ? AND label = ?');
+        $ins = $pdo->prepare('INSERT INTO installments (student_id, label, amount, due_date, status) VALUES (?,?,?,?,?)');
+        foreach ($st->fetchAll(PDO::FETCH_COLUMN) as $sid) {
+            $chk->execute([(int) $sid, $label]);
+            if ((int) $chk->fetchColumn() > 0) continue;
+            $ins->execute([(int) $sid, $label, $amount, $dueDate, 'Pending']);
+            $created++;
+        }
+        log_activity("Bulk generated {$created} installment(s) for \"{$label}\".", 'success');
+        flash("Generated {$created} pending installment(s) for \"{$label}\".", 'success');
+        redirect('index.php?tab=fees&sub=installments');
+    }
+
+    if ($action === 'save_event') {
+        require_perm('noticesWrite');
+        $date = preg_match('/^\d{4}-\d{2}-\d{2}$/', (string) ($_POST['event_date'] ?? '')) ? (string) $_POST['event_date'] : today_iso();
+        $title = trim((string) ($_POST['title'] ?? ''));
+        if ($title !== '') {
+            $pdo->prepare('INSERT INTO calendar_events (event_date, title, event_type, course, description, created_by) VALUES (?,?,?,?,?,?)')
+                ->execute([$date, $title, trim((string) ($_POST['event_type'] ?? 'Event')), trim((string) ($_POST['course'] ?? '')), trim((string) ($_POST['description'] ?? '')), $user['name']]);
+            flash('Calendar event added.', 'success');
+        }
+        redirect('index.php?tab=calendar');
+    }
+
+    if ($action === 'delete_event') {
+        require_perm('noticesWrite');
+        $pdo->prepare('DELETE FROM calendar_events WHERE id = ?')->execute([(int) ($_POST['id'] ?? 0)]);
+        flash('Event removed.', 'info');
+        redirect('index.php?tab=calendar');
     }
 
     flash('Action completed.', 'info');

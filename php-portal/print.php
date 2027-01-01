@@ -111,6 +111,7 @@ if ($doc === 'receipt') {
     $stmt->execute([$id]);
     $s = $stmt->fetch();
     if (!$s) exit('Student not found.');
+    $photo = safe_photo_path($s['photo'] ?? '');
     $title = 'Student ID Card #' . $s['id'];
     ob_start(); ?>
     <div class="id-card">
@@ -121,10 +122,13 @@ if ($doc === 'receipt') {
           <div class="id-tag">OFFICIAL STUDENT CARD</div>
         </div>
       </div>
-      <div class="id-body">
+      <div class="id-body" style="text-align:center">
+        <?php if ($photo !== ''): ?>
+          <img src="<?= e($photo) ?>" alt="" style="width:82px;height:82px;border-radius:50%;object-fit:cover;border:3px solid #c8961e;margin-bottom:8px">
+        <?php endif; ?>
         <div class="id-name"><?= e($s['name']) ?></div>
         <div class="id-course"><?= e($s['category']) ?> · <?= e($s['batch']) ?></div>
-        <div class="id-grid">
+        <div class="id-grid" style="text-align:left">
           <div><span>Reg ID</span><strong>TCA-<?= e(str_pad((string) $s['id'], 4, '0', STR_PAD_LEFT)) ?></strong></div>
           <div><span>Guardian</span><strong><?= e($s['fname']) ?></strong></div>
           <div><span>Phone</span><strong><?= e($s['phone']) ?></strong></div>
@@ -156,6 +160,9 @@ if ($doc === 'receipt') {
     [$grade, $remark] = grade_for_pct($pct);
 
     if ($doc === 'certificate') {
+        $certStmt = $pdo->prepare("SELECT cert_no, issue_date FROM certificate_issues WHERE student_id = ? AND status = 'Active' ORDER BY id DESC LIMIT 1");
+        $certStmt->execute([$id]);
+        $issued = $certStmt->fetch();
         $title = 'Certificate — ' . $s['name'];
         ob_start(); ?>
         <div class="cert-box">
@@ -165,8 +172,11 @@ if ($doc === 'receipt') {
           <p class="cert-lead">This certifies that</p>
           <div class="cert-name"><?= e($s['name']) ?></div>
           <p class="cert-text">S/D of <strong><?= e($s['fname']) ?></strong> (Reg #<?= e($s['id']) ?>) has successfully completed the course in <strong><?= e($s['category']) ?></strong> (<?= e($s['duration']) ?>)<?= $maxAll > 0 ? ' with Grade <strong>' . e($grade) . '</strong> (' . e($pct) . '%)' : '' ?>.</p>
+          <?php if ($issued): ?>
+            <p style="font-size:12px;color:#475569;margin-top:16px">Serial: <strong class="mono"><?= e($issued['cert_no']) ?></strong> · Verify at <span class="mono">verify.php?cert=<?= e($issued['cert_no']) ?></span></p>
+          <?php endif; ?>
           <div class="sig-row">
-            <div>Date: <?= e(today_iso()) ?></div>
+            <div>Date: <?= e($issued['issue_date'] ?? today_iso()) ?></div>
             <div>Principal / Director</div>
           </div>
         </div>
@@ -361,6 +371,98 @@ if ($doc === 'receipt') {
       <p style="color:#64748b;font-size:13px">Date: <?= e($n['notice_date']) ?> · Audience: <?= e($n['audience']) ?> · Priority: <?= e($n['priority']) ?></p>
       <div style="margin-top:16px;white-space:pre-line;line-height:1.7"><?= e($n['body']) ?></div>
       <div class="sig-row"><div>Issued by: <?= e($n['author']) ?></div><div>Office Stamp</div></div>
+    </div>
+    <?php $bodyHtml = ob_get_clean();
+} elseif ($doc === 'statement') {
+    if ($isStudent && $id !== $ownStudentId) {
+        http_response_code(403);
+        exit('Access denied.');
+    }
+    if (!$isStudent) {
+        require_perm('feesRead');
+    }
+    $stmt = $pdo->prepare('SELECT * FROM students WHERE id = ?');
+    $stmt->execute([$id]);
+    $s = $stmt->fetch();
+    if (!$s) exit('Student not found.');
+    $pStmt = $pdo->prepare('SELECT * FROM fee_payments WHERE student_id = ? ORDER BY pay_date ASC, id ASC');
+    $pStmt->execute([$id]);
+    $pays = $pStmt->fetchAll();
+    $iStmt = $pdo->prepare('SELECT * FROM installments WHERE student_id = ? ORDER BY due_date ASC');
+    $iStmt->execute([$id]);
+    $insts = $iStmt->fetchAll();
+    $net = student_net_fee($s);
+    $arr = student_arrears($s);
+    $title = 'Fee Statement — ' . $s['name'];
+    ob_start(); ?>
+    <div class="doc-box">
+      <div class="doc-header">
+        <img src="<?= e($settings['logo']) ?>" alt="" class="logo">
+        <div><h1><?= e($settings['name']) ?></h1><p><?= e($settings['address']) ?> · <?= e($settings['mobile']) ?></p></div>
+        <div class="badge">ACCOUNT STATEMENT</div>
+      </div>
+      <div class="meta-grid">
+        <div><span>Student:</span> <strong><?= e($s['name']) ?> (#<?= e($s['id']) ?>)</strong></div>
+        <div><span>Course:</span> <strong><?= e($s['category']) ?> (<?= e($s['batch']) ?>)</strong></div>
+        <div><span>Net Tuition:</span> <strong><?= e(fmt_rs($net)) ?></strong> (Fee <?= e(fmt_rs($s['total_fee'])) ?> − Disc <?= e(fmt_rs($s['discount'])) ?>)</div>
+        <div><span>Balance Due:</span> <strong style="color:<?= $arr > 0 ? '#b91c1c' : '#047857' ?>"><?= e(fmt_rs($arr)) ?></strong></div>
+      </div>
+      <h3 style="margin:12px 0 6px;font-size:13px">Payment Receipts</h3>
+      <table class="tbl">
+        <thead><tr><th>Date</th><th>Receipt</th><th>Method</th><th>Note</th><th class="num">Amount</th><th class="num">Balance After</th></tr></thead>
+        <tbody>
+          <?php if (!$pays): ?><tr><td colspan="6">No payments recorded.</td></tr><?php else: foreach ($pays as $p): ?>
+            <tr><td><?= e($p['pay_date']) ?></td><td class="mono"><?= e($p['receipt_no']) ?></td><td><?= e($p['method']) ?></td><td><?= e($p['note']) ?></td><td class="num"><?= e(fmt_rs($p['amount'])) ?></td><td class="num"><?= e(fmt_rs($p['arrears_after'])) ?></td></tr>
+          <?php endforeach; endif; ?>
+        </tbody>
+      </table>
+      <?php if ($insts): ?>
+        <h3 style="margin:16px 0 6px;font-size:13px">Installment Schedule</h3>
+        <table class="tbl">
+          <thead><tr><th>Label</th><th>Due Date</th><th>Status</th><th class="num">Amount</th></tr></thead>
+          <tbody>
+            <?php foreach ($insts as $in): ?>
+              <tr><td><?= e($in['label']) ?></td><td><?= e($in['due_date']) ?></td><td><?= e($in['status']) ?></td><td class="num"><?= e(fmt_rs($in['amount'])) ?></td></tr>
+            <?php endforeach; ?>
+          </tbody>
+        </table>
+      <?php endif; ?>
+      <div class="sig-row"><div>Printed: <?= e(today_iso()) ?></div><div>Accounts Office</div></div>
+    </div>
+    <?php $bodyHtml = ob_get_clean();
+} elseif ($doc === 'sheet') {
+    if ($isStudent) {
+        http_response_code(403);
+        exit('Access denied.');
+    }
+    require_perm('attendanceRead');
+    $course = trim((string) ($_GET['course'] ?? ''));
+    $month = preg_match('/^\d{4}-\d{2}$/', (string) ($_GET['month'] ?? '')) ? (string) $_GET['month'] : current_month();
+    $sql = "SELECT id, name, category FROM students WHERE status = 'Active'";
+    $params = [];
+    if ($course !== '') { $sql .= ' AND category = ?'; $params[] = $course; }
+    $sql .= ' ORDER BY name ASC';
+    $st = $pdo->prepare($sql);
+    $st->execute($params);
+    $rows = $st->fetchAll();
+    $daysInMonth = (int) date('t', strtotime($month . '-01'));
+    $title = 'Attendance Sheet — ' . ($course !== '' ? $course : 'All Courses') . ' (' . $month . ')';
+    ob_start(); ?>
+    <div class="doc-box" style="max-width:1050px">
+      <div class="doc-header">
+        <img src="<?= e($settings['logo']) ?>" alt="" class="logo">
+        <div><h1><?= e($settings['name']) ?></h1><p>Attendance Sheet · <?= e($course !== '' ? $course : 'All Active Courses') ?> · <?= e($month) ?></p></div>
+        <div class="badge">ROLL CALL</div>
+      </div>
+      <table class="tbl" style="font-size:10px">
+        <thead><tr><th>ID</th><th style="min-width:120px">Student Name</th><?php for ($d = 1; $d <= $daysInMonth; $d++): ?><th style="padding:3px;text-align:center"><?= $d ?></th><?php endfor; ?></tr></thead>
+        <tbody>
+          <?php foreach ($rows as $r): ?>
+            <tr><td class="mono" style="padding:4px">#<?= e($r['id']) ?></td><td style="padding:4px;white-space:nowrap"><?= e($r['name']) ?></td><?php for ($d = 1; $d <= $daysInMonth; $d++): ?><td style="border:1px solid #cbd5e1;padding:3px">&nbsp;</td><?php endfor; ?></tr>
+          <?php endforeach; ?>
+        </tbody>
+      </table>
+      <div class="sig-row"><div>Instructor Signature</div><div>Academic Coordinator</div></div>
     </div>
     <?php $bodyHtml = ob_get_clean();
 } else {

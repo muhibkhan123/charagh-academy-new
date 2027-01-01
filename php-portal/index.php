@@ -4,6 +4,7 @@ declare(strict_types=1);
 require_once __DIR__ . '/actions.php';
 require_once __DIR__ . '/views_main.php';
 require_once __DIR__ . '/views_ops.php';
+require_once __DIR__ . '/views_adv.php';
 
 handle_ajax_get();
 handle_export_get();
@@ -13,6 +14,7 @@ $settings = get_settings();
 $user = current_user();
 $flashes = pop_flashes();
 $needsSetup = !has_admin_account();
+$badges = ($user && $user['role'] !== 'student') ? get_pending_badges($user) : [];
 
 $defaultTab = ($user && $user['role'] === 'student') ? 'student_portal' : 'dashboard';
 $tab = preg_replace('/[^a-z_]/', '', (string) ($_GET['tab'] ?? $defaultTab));
@@ -36,6 +38,8 @@ if ($user) {
         if (has_perm($user, 'hrRead')) $navItems[] = ['hr_payroll', 'HR & Payroll'];
         if (has_perm($user, 'assignmentsRead')) $navItems[] = ['assignments', 'Assignments'];
         if (has_perm($user, 'assessmentsRead')) $navItems[] = ['assessments', 'Assessments'];
+        if (has_perm($user, 'studentsRead')) $navItems[] = ['certificates', 'Certificates'];
+        if (has_perm($user, 'noticesRead')) $navItems[] = ['calendar', 'Calendar'];
         if (has_perm($user, 'noticesRead')) $navItems[] = ['notices', 'Notice Board'];
         if (has_perm($user, 'reportsRead')) $navItems[] = ['reports', 'Reports'];
         if ($user['role'] === 'super_admin') {
@@ -71,9 +75,32 @@ if ($user) {
     .brand-title{font-weight:800;font-size:14px;color:#fff}
     .brand-sub{font-size:11px;color:var(--gold-400)}
     .nav{padding:12px 10px;display:flex;flex-direction:column;gap:3px;flex:1}
-    .nav a{color:#cbd5e1;padding:9px 12px;border-radius:8px;font-weight:600;font-size:13px;transition:.15s}
+    .nav a{color:#cbd5e1;padding:9px 12px;border-radius:8px;font-weight:600;font-size:13px;transition:.15s;display:flex;justify-content:space-between;align-items:center;gap:6px}
     .nav a:hover{background:rgba(255,255,255,.07);color:#fff}
     .nav a.active{background:var(--navy-800);color:#fff;box-shadow:inset 3px 0 0 var(--gold-400)}
+    .nav-badge{background:var(--gold-500);color:#fff;font-size:10.5px;font-weight:800;padding:1px 6px;border-radius:999px;line-height:1.4}
+    .avatar-xs{width:24px;height:24px;border-radius:6px;object-fit:cover;border:1px solid var(--border)}
+    .avatar-sm{width:34px;height:34px;border-radius:8px;object-fit:cover;border:1px solid var(--border);flex-shrink:0}
+    .avatar-lg{width:56px;height:56px;border-radius:12px;object-fit:cover;border:2px solid var(--gold-400);flex-shrink:0}
+    body.dark{--bg:#0b1220;--card:#111b2e;--border:#223047;--text:#e2e8f0;--muted:#94a3b8;--gold-50:#2c2512}
+    body.dark .page-head h1,body.dark .card h2,body.dark .kpi-value,body.dark .collapsible summary,body.dark .link-sm,body.dark a{color:#e2e8f0}
+    body.dark .tbl th{background:#162238;color:#94a3b8}
+    body.dark .tbl td,body.dark .tbl th{border-bottom-color:#1e293b}
+    body.dark .tbl tr.sub-row td,body.dark .list-item,body.dark .perm-grid,body.dark .quiz-q{background:#0f172a;border-color:#223047}
+    body.dark input[type=text],body.dark input[type=email],body.dark input[type=password],body.dark input[type=number],body.dark input[type=date],body.dark input[type=time],body.dark input[type=month],body.dark input[type=url],body.dark input[type=file],body.dark select,body.dark textarea{background:#0b1220;color:#e2e8f0;border-color:#334155}
+    body.dark .btn-outline{background:#162238;color:#e2e8f0;border-color:#334155}
+    body.dark .btn-outline:hover{background:#1e2f4a}
+    body.dark .prog-track{background:#1e293b}
+    body.dark .alert-strip{background:#2a2210;border-color:#806019;color:#fde68a}
+    body.dark .alert-chip{background:#111b2e;color:#fbbf24}
+    body.dark .confirm-box{background:#111b2e;color:#e2e8f0;border:1px solid #223047}
+    body.dark .cmd-item{border-color:#223047;color:#e2e8f0}
+    body.dark .cmd-item:hover{background:#162238}
+    body.dark .tag-slate{background:#1e293b;color:#cbd5e1}
+    body.dark .tag-navy{background:#172554;color:#93c5fd}
+    body.dark .tag-green{background:#052e16;color:#6ee7b7}
+    body.dark .tag-red{background:#450a0a;color:#fca5a5}
+    .theme-btn{background:rgba(255,255,255,.08);color:#e2e8f0;border:1px solid rgba(255,255,255,.16);border-radius:6px;padding:4px 9px;font-size:11.5px;font-weight:700;cursor:pointer;width:100%;margin-bottom:7px}
     .cmd-trigger{margin:10px 10px 0;background:rgba(255,255,255,.08);color:#e2e8f0;border:1px solid rgba(255,255,255,.14);border-radius:8px;padding:7px 10px;display:flex;justify-content:space-between;align-items:center;font-size:12px;cursor:pointer}
     .cmd-trigger kbd{background:rgba(0,0,0,.28);padding:1px 6px;border-radius:4px;font-size:10px}
     .side-foot{padding:14px 16px;border-top:1px solid rgba(255,255,255,.08);font-size:12px}
@@ -247,6 +274,7 @@ if ($user) {
       <?php if ($user['role'] !== 'student'): ?>
         <button type="button" class="btn btn-xs btn-outline" onclick="window.openCmd && window.openCmd()">Search</button>
       <?php endif; ?>
+      <button type="button" class="btn btn-xs btn-outline" id="themeToggleMob" onclick="window.toggleTheme && window.toggleTheme()">Theme</button>
       <button type="button" class="btn btn-xs btn-gold" onclick="document.getElementById('sidebar').classList.toggle('open')">Menu</button>
     </div>
   </div>
@@ -265,13 +293,19 @@ if ($user) {
         </button>
       <?php endif; ?>
       <nav class="nav">
-        <?php foreach ($navItems as [$key, $label]): ?>
-          <a href="index.php?tab=<?= e($key) ?>" class="<?= $tab === $key ? 'active' : '' ?>"><?= e($label) ?></a>
+        <?php foreach ($navItems as [$key, $label]):
+          $bCount = (int) ($badges[$key] ?? 0);
+        ?>
+          <a href="index.php?tab=<?= e($key) ?>" class="<?= $tab === $key ? 'active' : '' ?>">
+            <span><?= e($label) ?></span>
+            <?php if ($bCount > 0): ?><span class="nav-badge"><?= e($bCount) ?></span><?php endif; ?>
+          </a>
         <?php endforeach; ?>
       </nav>
       <div class="side-foot">
         <div style="font-weight:700;color:#fff"><?= e($user['name']) ?></div>
         <div class="xs" style="color:#94a3b8;margin-bottom:8px">@<?= e($user['username']) ?></div>
+        <button type="button" class="theme-btn" id="themeToggleBtn" onclick="window.toggleTheme && window.toggleTheme()">Dark Mode</button>
         <form method="post">
           <?= csrf_field() ?>
           <input type="hidden" name="action" value="logout">
@@ -324,6 +358,14 @@ if ($user) {
               if (has_perm($user, 'assessmentsRead')) render_assessments($user);
               else echo '<div class="card muted">Permission required.</div>';
               break;
+          case 'certificates':
+              if (has_perm($user, 'studentsRead')) render_certificates($user);
+              else echo '<div class="card muted">Permission required.</div>';
+              break;
+          case 'calendar':
+              if (has_perm($user, 'noticesRead')) render_calendar($user);
+              else echo '<div class="card muted">Permission required.</div>';
+              break;
           case 'notices':
               if (has_perm($user, 'noticesRead')) render_notices($user);
               else echo '<div class="card muted">Permission required.</div>';
@@ -370,6 +412,20 @@ if ($user) {
 
   <script>
     (function(){
+      var themeBtn=document.getElementById('themeToggleBtn');
+      function applyTheme(dark){
+        document.body.classList.toggle('dark',dark);
+        if(themeBtn)themeBtn.textContent=dark?'Light Mode':'Dark Mode';
+      }
+      var savedDark=false;
+      try{savedDark=localStorage.getItem('tca_theme')==='dark';}catch(e){}
+      applyTheme(savedDark);
+      window.toggleTheme=function(){
+        var next=!document.body.classList.contains('dark');
+        applyTheme(next);
+        try{localStorage.setItem('tca_theme',next?'dark':'light');}catch(e){}
+      };
+
       var modal=document.getElementById('confirmModal');
       var msg=document.getElementById('confirmMsg');
       var pending=null;

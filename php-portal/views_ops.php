@@ -101,6 +101,7 @@ function render_fees(array $user): void
                     <?php if ($wa !== ''): ?>
                       <a href="<?= e($wa) ?>" target="_blank" rel="noopener" class="btn btn-xs btn-outline">WA Reminder</a>
                     <?php endif; ?>
+                    <a href="print.php?doc=statement&id=<?= e($s['id']) ?>" target="_blank" rel="noopener" class="btn btn-xs btn-outline">Stmt</a>
                     <a href="print.php?doc=demand&id=<?= e($s['id']) ?>" target="_blank" rel="noopener" class="btn btn-xs btn-outline">Demand Slip</a>
                   </td>
                 </tr>
@@ -110,9 +111,33 @@ function render_fees(array $user): void
         </div>
       </div>
     <?php elseif ($sub === 'installments'): ?>
-      <?php if (has_perm($user, 'feesWrite')): ?>
+      <?php if (has_perm($user, 'feesWrite')):
+        $courseList = $pdo->query('SELECT name FROM courses ORDER BY name')->fetchAll(PDO::FETCH_COLUMN);
+      ?>
         <details class="card collapsible">
-          <summary>+ Schedule Installment</summary>
+          <summary>+ Bulk Generate Monthly Installments for a Course</summary>
+          <form method="post" class="form-grid" style="margin-top:14px">
+            <?= csrf_field() ?>
+            <input type="hidden" name="action" value="bulk_generate_installments">
+            <input type="hidden" name="return_tab" value="fees">
+            <label>Course
+              <select name="course">
+                <option value="">All active courses</option>
+                <?php foreach ($courseList as $cn): ?>
+                  <option value="<?= e($cn) ?>"><?= e($cn) ?></option>
+                <?php endforeach; ?>
+              </select>
+            </label>
+            <label>Installment Label *<input type="text" name="label" required placeholder="e.g. Monthly Fee <?= e(date('M Y')) ?>"></label>
+            <label>Amount (Rs.) *<input type="number" min="1" name="amount" required></label>
+            <label>Due Date *<input type="date" name="due_date" required value="<?= e(date('Y-m-d', strtotime('+10 days'))) ?>"></label>
+            <div class="span-full row-end"><button type="submit" class="btn btn-gold">Generate for Active Students</button></div>
+          </form>
+          <p class="muted xs" style="margin:8px 0 0">Automatically skips students who already have an installment with the same label and due date.</p>
+        </details>
+
+        <details class="card collapsible">
+          <summary>+ Schedule Single Installment</summary>
           <form method="post" class="form-grid" style="margin-top:14px">
             <?= csrf_field() ?>
             <input type="hidden" name="action" value="add_installment">
@@ -207,6 +232,7 @@ function render_fees(array $user): void
                   <td class="num text-green"><strong><?= e(fmt_rs($p['amount'])) ?></strong></td>
                   <td class="num muted"><?= e(fmt_rs($p['arrears_after'])) ?></td>
                   <td class="num actions-cell">
+                    <a href="print.php?doc=statement&id=<?= e($p['student_id']) ?>" target="_blank" rel="noopener" class="btn btn-xs btn-outline">Stmt</a>
                     <a href="print.php?doc=receipt&id=<?= e($p['id']) ?>" target="_blank" rel="noopener" class="btn btn-xs btn-outline">Print</a>
                     <?php if (has_perm($user, 'feesWrite')): ?>
                       <form method="post" class="inline" data-confirm="Void receipt <?= e($p['receipt_no']) ?> and restore student's balance?">
@@ -388,6 +414,7 @@ function render_finances(array $user): void
 function render_hr_payroll(array $user): void
 {
     $pdo = db();
+    $sub = (string) ($_GET['sub'] ?? (!empty($_GET['edit_staff']) ? 'directory' : 'payroll'));
     $month = preg_match('/^\d{4}-\d{2}$/', (string) ($_GET['month'] ?? '')) ? (string) $_GET['month'] : current_month();
     $staff = $pdo->query('SELECT * FROM staff_profiles ORDER BY active DESC, name ASC')->fetchAll();
     $pStmt = $pdo->prepare('SELECT * FROM payroll_records WHERE pay_month = ? ORDER BY staff_name ASC');
@@ -403,28 +430,48 @@ function render_hr_payroll(array $user): void
     <div class="page-head">
       <div>
         <h1>HR & Payroll</h1>
-        <p class="muted">Staff directory, monthly salary generation, adjustments, and printable slips</p>
+        <p class="muted">Monthly payroll, staff attendance synced to salary deductions, and employee directory</p>
       </div>
       <div class="head-actions">
         <a href="index.php?export=csv&type=payroll" class="btn btn-outline">Export CSV</a>
       </div>
     </div>
 
+    <div class="subtabs">
+      <a href="index.php?tab=hr_payroll&sub=payroll&month=<?= e(rawurlencode($month)) ?>" class="<?= $sub === 'payroll' ? 'active' : '' ?>">Payroll Slips</a>
+      <a href="index.php?tab=hr_payroll&sub=attendance" class="<?= $sub === 'attendance' ? 'active' : '' ?>">Staff Attendance</a>
+      <a href="index.php?tab=hr_payroll&sub=directory" class="<?= $sub === 'directory' ? 'active' : '' ?>">Staff Directory (<?= e(count($staff)) ?>)</a>
+    </div>
+
+    <?php if ($sub === 'attendance'):
+        render_staff_attendance($user);
+        return;
+    elseif ($sub === 'payroll'): ?>
     <div class="card">
       <div class="row-between" style="flex-wrap:wrap;gap:12px">
         <form method="get" class="filter-bar" style="margin:0">
           <input type="hidden" name="tab" value="hr_payroll">
+          <input type="hidden" name="sub" value="payroll">
           <input type="month" name="month" value="<?= e($month) ?>">
           <button type="submit" class="btn btn-outline">View Month</button>
         </form>
         <?php if (has_perm($user, 'hrWrite')): ?>
-          <form method="post" class="inline">
-            <?= csrf_field() ?>
-            <input type="hidden" name="action" value="generate_payroll">
-            <input type="hidden" name="return_tab" value="hr_payroll">
-            <input type="hidden" name="pay_month" value="<?= e($month) ?>">
-            <button type="submit" class="btn btn-primary">Generate <?= e($month) ?> Slips</button>
-          </form>
+          <div style="display:flex;gap:8px;flex-wrap:wrap">
+            <form method="post" class="inline">
+              <?= csrf_field() ?>
+              <input type="hidden" name="action" value="sync_payroll_attendance">
+              <input type="hidden" name="return_tab" value="hr_payroll">
+              <input type="hidden" name="pay_month" value="<?= e($month) ?>">
+              <button type="submit" class="btn btn-gold">Sync Absent Days</button>
+            </form>
+            <form method="post" class="inline">
+              <?= csrf_field() ?>
+              <input type="hidden" name="action" value="generate_payroll">
+              <input type="hidden" name="return_tab" value="hr_payroll">
+              <input type="hidden" name="pay_month" value="<?= e($month) ?>">
+              <button type="submit" class="btn btn-primary">Generate <?= e($month) ?> Slips</button>
+            </form>
+          </div>
         <?php endif; ?>
       </div>
 
@@ -481,7 +528,7 @@ function render_hr_payroll(array $user): void
         </table>
       </div>
     </div>
-
+    <?php else: ?>
     <?php if (has_perm($user, 'hrWrite')): ?>
       <details class="card collapsible" <?= $editStaff ? 'open' : '' ?>>
         <summary><?= $editStaff ? 'Edit Staff Member: ' . e($editStaff['name']) : '+ Add Staff Member' ?></summary>
@@ -523,7 +570,7 @@ function render_hr_payroll(array $user): void
                 <td><span class="tag <?= $st['active'] ? 'tag-green' : 'tag-slate' ?>"><?= $st['active'] ? 'Active' : 'Inactive' ?></span></td>
                 <td class="num actions-cell">
                   <?php if (has_perm($user, 'hrWrite')): ?>
-                    <a href="index.php?tab=hr_payroll&edit_staff=<?= e($st['id']) ?>" class="btn btn-xs btn-outline">Edit</a>
+                    <a href="index.php?tab=hr_payroll&sub=directory&edit_staff=<?= e($st['id']) ?>" class="btn btn-xs btn-outline">Edit</a>
                     <form method="post" class="inline" data-confirm="Delete staff member <?= e($st['name']) ?>?">
                       <?= csrf_field() ?>
                       <input type="hidden" name="action" value="delete_staff">
@@ -539,6 +586,7 @@ function render_hr_payroll(array $user): void
         </table>
       </div>
     </div>
+    <?php endif; ?>
     <?php
 }
 
@@ -1384,14 +1432,34 @@ function render_student_portal(array $user): void
     foreach ($results as $rr) {
         $resultsByTest[(int) $rr['test_id']] = $rr;
     }
+
+    $leaveStmt = $pdo->prepare('SELECT * FROM leave_requests WHERE student_id = ? ORDER BY id DESC LIMIT 10');
+    $leaveStmt->execute([$sid]);
+    $myLeaves = $leaveStmt->fetchAll();
+
+    $evStmt = $pdo->prepare("SELECT * FROM calendar_events WHERE event_date >= ? AND (course = '' OR course = ?) ORDER BY event_date ASC LIMIT 6");
+    $evStmt->execute([today_iso(), $course]);
+    $myEvents = $evStmt->fetchAll();
+
+    $certStmt = $pdo->prepare("SELECT * FROM certificate_issues WHERE student_id = ? AND status = 'Active' ORDER BY id DESC");
+    $certStmt->execute([$sid]);
+    $myCerts = $certStmt->fetchAll();
+
+    $myPhoto = safe_photo_path($student['photo'] ?? '');
     ?>
     <div class="page-head">
-      <div>
-        <h1>Welcome, <?= e($student['name']) ?></h1>
-        <p class="muted">Reg #<?= e($student['id']) ?> · <?= e($course) ?> · <?= e($student['batch']) ?> Batch</p>
+      <div style="display:flex;align-items:center;gap:14px">
+        <?php if ($myPhoto !== ''): ?>
+          <img src="<?= e($myPhoto) ?>" alt="Student Photo" class="avatar-lg">
+        <?php endif; ?>
+        <div>
+          <h1>Welcome, <?= e($student['name']) ?></h1>
+          <p class="muted">Reg #<?= e($student['id']) ?> · <?= e($course) ?> · <?= e($student['batch']) ?> Batch</p>
+        </div>
       </div>
       <div class="head-actions">
         <a href="print.php?doc=idcard&id=<?= e($sid) ?>" target="_blank" rel="noopener" class="btn btn-outline">My ID Card</a>
+        <a href="print.php?doc=statement&id=<?= e($sid) ?>" target="_blank" rel="noopener" class="btn btn-outline">Fee Statement</a>
         <a href="print.php?doc=transcript&id=<?= e($sid) ?>" target="_blank" rel="noopener" class="btn btn-outline">Transcript</a>
         <a href="print.php?doc=certificate&id=<?= e($sid) ?>" target="_blank" rel="noopener" class="btn btn-gold">Certificate</a>
       </div>
@@ -1601,6 +1669,71 @@ function render_student_portal(array $user): void
               <?php endforeach; ?>
             </tbody>
           </table>
+        <?php endif; ?>
+      </div>
+    </div>
+
+    <div class="grid-2">
+      <div class="card">
+        <h2>Request Leave</h2>
+        <form method="post" class="form-grid" style="margin-top:10px">
+          <?= csrf_field() ?>
+          <input type="hidden" name="action" value="student_submit_leave">
+          <input type="hidden" name="return_tab" value="student_portal">
+          <label>From Date *<input type="date" name="from_date" required value="<?= e(today_iso()) ?>"></label>
+          <label>To Date *<input type="date" name="to_date" required value="<?= e(today_iso()) ?>"></label>
+          <label class="span-full">Reason *<input type="text" name="reason" required placeholder="Family emergency / medical reason"></label>
+          <div class="span-full row-end"><button type="submit" class="btn btn-primary btn-xs">Submit Leave Request</button></div>
+        </form>
+        <?php if ($myLeaves): ?>
+          <table class="tbl" style="margin-top:12px">
+            <thead><tr><th>Dates</th><th>Reason</th><th>Status</th></tr></thead>
+            <tbody>
+              <?php foreach ($myLeaves as $lv): ?>
+                <tr>
+                  <td class="mono xs"><?= e($lv['from_date']) ?> → <?= e($lv['to_date']) ?></td>
+                  <td class="sm"><?= e($lv['reason']) ?></td>
+                  <td><span class="tag <?= $lv['status'] === 'Approved' ? 'tag-green' : ($lv['status'] === 'Rejected' ? 'tag-red' : 'tag-gold') ?>"><?= e($lv['status']) ?></span></td>
+                </tr>
+              <?php endforeach; ?>
+            </tbody>
+          </table>
+        <?php endif; ?>
+      </div>
+
+      <div class="card">
+        <h2>Upcoming Events & My Certificates</h2>
+        <?php if ($myEvents): ?>
+          <div class="stack-sm" style="margin-bottom:14px">
+            <?php foreach ($myEvents as $ev): ?>
+              <div class="list-item row-between">
+                <div>
+                  <strong><?= e($ev['title']) ?></strong>
+                  <div class="meta-line"><?= e($ev['event_date']) ?><?= $ev['description'] ? ' · ' . e($ev['description']) : '' ?></div>
+                </div>
+                <span class="tag <?= $ev['event_type'] === 'Exam' ? 'tag-red' : ($ev['event_type'] === 'Holiday' ? 'tag-gold' : 'tag-navy') ?>"><?= e($ev['event_type']) ?></span>
+              </div>
+            <?php endforeach; ?>
+          </div>
+        <?php else: ?>
+          <p class="muted xs" style="margin-bottom:12px">No upcoming campus events.</p>
+        <?php endif; ?>
+
+        <h3>Verified Certificates</h3>
+        <?php if (!$myCerts): ?>
+          <p class="muted xs">No serial-verified certificates issued yet.</p>
+        <?php else: ?>
+          <div class="stack-sm">
+            <?php foreach ($myCerts as $mc): ?>
+              <div class="list-item row-between">
+                <div>
+                  <strong class="mono"><?= e($mc['cert_no']) ?></strong>
+                  <div class="meta-line"><?= e($mc['course']) ?> · Issued <?= e($mc['issue_date']) ?> · Grade <?= e($mc['grade']) ?></div>
+                </div>
+                <a href="verify.php?cert=<?= e(rawurlencode((string) $mc['cert_no'])) ?>" target="_blank" rel="noopener" class="btn btn-xs btn-gold">Verify</a>
+              </div>
+            <?php endforeach; ?>
+          </div>
         <?php endif; ?>
       </div>
     </div>

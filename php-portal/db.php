@@ -245,10 +245,81 @@ function ensure_schema(): void
             log_time VARCHAR(40) NOT NULL,
             log_type VARCHAR(20) NOT NULL DEFAULT 'info'
         )",
+        "CREATE TABLE IF NOT EXISTS staff_attendance (
+            id VARCHAR(64) PRIMARY KEY,
+            att_date VARCHAR(20) NOT NULL,
+            staff_id INT NOT NULL,
+            status VARCHAR(20) NOT NULL,
+            note TEXT DEFAULT '',
+            marked_by VARCHAR(120) NOT NULL
+        )",
+        "CREATE TABLE IF NOT EXISTS leave_requests (
+            id {$autoInc},
+            student_id INT NOT NULL,
+            from_date VARCHAR(20) NOT NULL,
+            to_date VARCHAR(20) NOT NULL,
+            reason TEXT NOT NULL,
+            status VARCHAR(20) NOT NULL DEFAULT 'Pending',
+            reviewed_by VARCHAR(120) DEFAULT '',
+            review_note TEXT DEFAULT '',
+            created_date VARCHAR(20) NOT NULL
+        )",
+        "CREATE TABLE IF NOT EXISTS certificate_issues (
+            id {$autoInc},
+            cert_no VARCHAR(64) NOT NULL UNIQUE,
+            student_id INT NOT NULL,
+            student_name VARCHAR(120) NOT NULL,
+            fname VARCHAR(120) DEFAULT '',
+            course VARCHAR(150) NOT NULL,
+            duration VARCHAR(60) DEFAULT '',
+            grade VARCHAR(10) DEFAULT 'Pass',
+            percentage DECIMAL(6,2) DEFAULT 0,
+            issue_date VARCHAR(20) NOT NULL,
+            issued_by VARCHAR(120) NOT NULL,
+            status VARCHAR(20) NOT NULL DEFAULT 'Active'
+        )",
+        "CREATE TABLE IF NOT EXISTS calendar_events (
+            id {$autoInc},
+            event_date VARCHAR(20) NOT NULL,
+            title VARCHAR(200) NOT NULL,
+            event_type VARCHAR(40) NOT NULL DEFAULT 'Event',
+            course VARCHAR(150) DEFAULT '',
+            description TEXT DEFAULT '',
+            created_by VARCHAR(120) NOT NULL
+        )",
+        "CREATE TABLE IF NOT EXISTS login_attempts (
+            id {$autoInc},
+            attempt_key VARCHAR(64) NOT NULL,
+            attempted_at VARCHAR(30) NOT NULL
+        )",
     ];
 
     foreach ($queries as $sql) {
         $pdo->exec($sql);
+    }
+
+    // Safe migration for students.photo on pre-existing databases
+    try {
+        if ($driver === 'mysql') {
+            $colChk = $pdo->query("SHOW COLUMNS FROM students LIKE 'photo'")->fetch();
+            if (!$colChk) {
+                $pdo->exec("ALTER TABLE students ADD COLUMN photo VARCHAR(255) DEFAULT ''");
+            }
+        } else {
+            $cols = $pdo->query('PRAGMA table_info(students)')->fetchAll();
+            $hasPhoto = false;
+            foreach ($cols as $c) {
+                if (($c['name'] ?? '') === 'photo') {
+                    $hasPhoto = true;
+                    break;
+                }
+            }
+            if (!$hasPhoto) {
+                $pdo->exec("ALTER TABLE students ADD COLUMN photo VARCHAR(255) DEFAULT ''");
+            }
+        }
+    } catch (Throwable) {
+        // Ignore if already exists
     }
 
     // Ensure baseline settings exist

@@ -87,6 +87,50 @@ function render_dashboard(array $user): void
     $receipts = has_perm($user, 'feesRead')
         ? $pdo->query('SELECT * FROM fee_payments ORDER BY id DESC LIMIT 6')->fetchAll()
         : [];
+
+    $upcomingStmt = $pdo->prepare('SELECT * FROM calendar_events WHERE event_date >= ? ORDER BY event_date ASC, id DESC LIMIT 5');
+    $upcomingStmt->execute([$today]);
+    $upcomingEvents = $upcomingStmt->fetchAll();
+
+    // Compute At-Risk Students (<75% attendance, overdue installment, or <50% avg score)
+    $attTotals = [];
+    foreach ($pdo->query('SELECT student_id, status, COUNT(*) AS cnt FROM attendance GROUP BY student_id, status')->fetchAll() as $ar) {
+        $sid = (int) $ar['student_id'];
+        if (!isset($attTotals[$sid])) $attTotals[$sid] = ['total' => 0, 'present' => 0];
+        $attTotals[$sid]['total'] += (int) $ar['cnt'];
+        if (in_array($ar['status'], ['Present', 'Late'], true)) $attTotals[$sid]['present'] += (int) $ar['cnt'];
+    }
+    $overdueByStudent = [];
+    $ovStmt = $pdo->prepare("SELECT student_id, COUNT(*) AS cnt FROM installments WHERE status = 'Pending' AND due_date < ? GROUP BY student_id");
+    $ovStmt->execute([$today]);
+    foreach ($ovStmt->fetchAll() as $or) {
+        $overdueByStudent[(int) $or['student_id']] = (int) $or['cnt'];
+    }
+    $scoreByStudent = [];
+    foreach ($pdo->query('SELECT student_id, SUM(score + speech_marks) AS got_m, SUM(total + total_speech_max) AS max_m FROM test_results GROUP BY student_id HAVING SUM(total + total_speech_max) > 0')->fetchAll() as $sr) {
+        $scoreByStudent[(int) $sr['student_id']] = round(((float) $sr['got_m'] / (float) $sr['max_m']) * 100, 1);
+    }
+    $atRisk = [];
+    foreach ($students as $s) {
+        if ($s['status'] !== 'Active') continue;
+        $sid = (int) $s['id'];
+        $reasons = [];
+        $am = $attTotals[$sid] ?? ['total' => 0, 'present' => 0];
+        if ($am['total'] >= 3) {
+            $ap = round(($am['present'] / $am['total']) * 100);
+            if ($ap < 75) $reasons[] = "Low Att. ({$ap}%)";
+        }
+        if (!empty($overdueByStudent[$sid])) {
+            $reasons[] = $overdueByStudent[$sid] . ' overdue inst.';
+        }
+        if (isset($scoreByStudent[$sid]) && $scoreByStudent[$sid] < 50) {
+            $reasons[] = "Avg {$scoreByStudent[$sid]}%";
+        }
+        if ($reasons) {
+            $atRisk[] = ['student' => $s, 'reasons' => $reasons];
+        }
+    }
+    $atRisk = array_slice($atRisk, 0, 8);
     ?>
     <div class="page-head">
       <div>
@@ -251,6 +295,60 @@ function render_dashboard(array $user): void
               <?php endforeach; ?>
             </tbody>
           </table>
+        <?php endif; ?>
+      </div>
+    </div>
+
+    <div class="grid-2">
+      <div class="card">
+        <div class="card-head">
+          <h2>At-Risk Students Alert</h2>
+          <a href="index.php?tab=attendance&sub=monthly" class="link-sm">Attendance</a>
+        </div>
+        <?php if (!$atRisk): ?>
+          <p class="muted">No active students are currently flagged at risk.</p>
+        <?php else: ?>
+          <div class="stack-sm">
+            <?php foreach ($atRisk as $item):
+              $rs = $item['student'];
+              $rStr = implode(' · ', $item['reasons']);
+              $waRisk = wa_link((string) ($rs['guardian_phone'] ?: $rs['phone']), "Assalam-o-Alaikum, this is an academic update from The Charagh Academy regarding {$rs['name']} ({$rs['category']}): {$rStr}. Please contact administration.");
+            ?>
+              <div class="list-item row-between">
+                <div>
+                  <strong><?= e($rs['name']) ?></strong> <span class="muted xs">· <?= e($rs['category']) ?></span>
+                  <div class="xs text-red" style="margin-top:2px"><?= e($rStr) ?></div>
+                </div>
+                <?php if ($waRisk !== ''): ?>
+                  <a href="<?= e($waRisk) ?>" target="_blank" rel="noopener" class="btn btn-xs btn-outline">WA Parent</a>
+                <?php endif; ?>
+              </div>
+            <?php endforeach; ?>
+          </div>
+        <?php endif; ?>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <h2>Upcoming Calendar Events</h2>
+          <?php if (has_perm($user, 'noticesRead')): ?>
+            <a href="index.php?tab=calendar" class="link-sm">Full Calendar</a>
+          <?php endif; ?>
+        </div>
+        <?php if (!$upcomingEvents): ?>
+          <p class="muted">No upcoming events scheduled.</p>
+        <?php else: ?>
+          <div class="stack-sm">
+            <?php foreach ($upcomingEvents as $ev): ?>
+              <div class="list-item row-between">
+                <div>
+                  <strong><?= e($ev['title']) ?></strong>
+                  <div class="meta-line"><?= e($ev['event_date']) ?> · <?= e($ev['course'] ?: 'All courses') ?></div>
+                </div>
+                <span class="tag <?= $ev['event_type'] === 'Exam' ? 'tag-red' : ($ev['event_type'] === 'Holiday' ? 'tag-gold' : 'tag-navy') ?>"><?= e($ev['event_type']) ?></span>
+              </div>
+            <?php endforeach; ?>
+          </div>
         <?php endif; ?>
       </div>
     </div>
@@ -506,14 +604,28 @@ function render_students(array $user): void
         <p class="muted"><?= e(count($students)) ?> student record(s) matched</p>
       </div>
       <div class="head-actions">
+        <a href="index.php?export=csv&type=students_template" class="btn btn-outline">CSV Template</a>
         <a href="index.php?export=csv&type=students" class="btn btn-outline">Export CSV</a>
       </div>
     </div>
 
     <?php if (has_perm($user, 'studentsWrite')): ?>
+      <details class="card collapsible">
+        <summary>↑ Bulk Import Students via CSV</summary>
+        <form method="post" enctype="multipart/form-data" class="filter-bar" style="margin:12px 0 0">
+          <?= csrf_field() ?>
+          <input type="hidden" name="action" value="import_students_csv">
+          <input type="hidden" name="return_tab" value="students">
+          <input type="file" name="csv_file" accept=".csv,text/csv" required style="max-width:300px">
+          <button type="submit" class="btn btn-gold">Import CSV</button>
+          <a href="index.php?export=csv&type=students_template" class="link-sm" style="align-self:center">Download sample template</a>
+        </form>
+        <p class="muted xs" style="margin:8px 0 0">Max 2 MB CSV. Automatically creates portal logins (<span class="mono">std_ID</span>) with random temporary passwords.</p>
+      </details>
+
       <details id="add-student" class="card collapsible" <?= $editStudent ? 'open' : '' ?>>
         <summary><?= $editStudent ? 'Edit Student #' . e($editStudent['id']) . ' — ' . e($editStudent['name']) : '+ Enroll New Student' ?></summary>
-        <form method="post" class="form-grid" style="margin-top:14px">
+        <form method="post" enctype="multipart/form-data" class="form-grid" style="margin-top:14px">
           <?= csrf_field() ?>
           <input type="hidden" name="action" value="save_student">
           <input type="hidden" name="return_tab" value="students">
@@ -561,6 +673,14 @@ function render_students(array $user): void
             <label>Portal Password (optional)<input type="text" name="portal_password" placeholder="Auto-generated if empty"></label>
           <?php endif; ?>
           <label class="span-2">Address<input type="text" name="address" value="<?= e($editStudent['address'] ?? '') ?>"></label>
+          <label>Student Photo (JPG/PNG/WEBP, max 2 MB)
+            <input type="file" name="photo" accept="image/jpeg,image/png,image/webp">
+            <?php if ($editStudent && ($curPhoto = safe_photo_path($editStudent['photo'] ?? '')) !== ''): ?>
+              <span class="xs muted" style="display:flex;align-items:center;gap:6px;margin-top:4px">
+                <img src="<?= e($curPhoto) ?>" alt="Current Photo" class="avatar-xs"> Current photo saved
+              </span>
+            <?php endif; ?>
+          </label>
           <label class="span-full">Notes<input type="text" name="notes" value="<?= e($editStudent['notes'] ?? '') ?>"></label>
 
           <div class="span-full row-end">
@@ -618,8 +738,15 @@ function render_students(array $user): void
               <tr>
                 <td class="mono">#<?= e($s['id']) ?></td>
                 <td>
-                  <strong><?= e($s['name']) ?></strong>
-                  <div class="muted xs"><?= e($s['fname']) ?> · Login: <span class="mono">std_<?= e($s['id']) ?></span></div>
+                  <div style="display:flex;align-items:center;gap:9px">
+                    <?php $sPhoto = safe_photo_path($s['photo'] ?? ''); if ($sPhoto !== ''): ?>
+                      <img src="<?= e($sPhoto) ?>" alt="" class="avatar-sm">
+                    <?php endif; ?>
+                    <div>
+                      <strong><?= e($s['name']) ?></strong>
+                      <div class="muted xs"><?= e($s['fname']) ?> · Login: <span class="mono">std_<?= e($s['id']) ?></span></div>
+                    </div>
+                  </div>
                 </td>
                 <td>
                   <?= e($s['category']) ?>
@@ -632,6 +759,7 @@ function render_students(array $user): void
                 <td><span class="tag <?= $s['status'] === 'Active' ? 'tag-green' : ($s['status'] === 'Completed' ? 'tag-navy' : 'tag-slate') ?>"><?= e($s['status']) ?></span></td>
                 <td class="num actions-cell">
                   <a href="print.php?doc=idcard&id=<?= e($s['id']) ?>" target="_blank" rel="noopener" class="btn btn-xs btn-outline">ID</a>
+                  <a href="print.php?doc=statement&id=<?= e($s['id']) ?>" target="_blank" rel="noopener" class="btn btn-xs btn-outline">Stmt</a>
                   <a href="print.php?doc=transcript&id=<?= e($s['id']) ?>" target="_blank" rel="noopener" class="btn btn-xs btn-outline">Marks</a>
                   <a href="print.php?doc=certificate&id=<?= e($s['id']) ?>" target="_blank" rel="noopener" class="btn btn-xs btn-gold">Cert</a>
                   <?php if (has_perm($user, 'studentsWrite')): ?>
@@ -659,9 +787,38 @@ function render_students(array $user): void
 function render_attendance(array $user): void
 {
     $pdo = db();
+    $sub = (string) ($_GET['sub'] ?? 'daily');
+    $pendingLeaves = (int) $pdo->query("SELECT COUNT(*) FROM leave_requests WHERE status = 'Pending'")->fetchColumn();
     $date = preg_match('/^\d{4}-\d{2}-\d{2}$/', (string) ($_GET['date'] ?? '')) ? (string) $_GET['date'] : today_iso();
     $courseFilter = trim((string) ($_GET['course'] ?? ''));
     $courses = $pdo->query('SELECT name FROM courses ORDER BY name')->fetchAll(PDO::FETCH_COLUMN);
+    ?>
+    <div class="page-head">
+      <div>
+        <h1>Attendance & Leaves</h1>
+        <p class="muted">Daily register, monthly summaries, blank printable sheets, and student leave approvals</p>
+      </div>
+      <div class="head-actions">
+        <a href="print.php?doc=sheet&month=<?= e(rawurlencode(current_month())) ?>&course=<?= e(rawurlencode($courseFilter)) ?>" target="_blank" rel="noopener" class="btn btn-outline">Print Blank Sheet</a>
+        <a href="index.php?export=csv&type=attendance" class="btn btn-outline">Export CSV</a>
+      </div>
+    </div>
+
+    <div class="subtabs">
+      <a href="index.php?tab=attendance&sub=daily" class="<?= $sub === 'daily' ? 'active' : '' ?>">Daily Register</a>
+      <a href="index.php?tab=attendance&sub=monthly" class="<?= $sub === 'monthly' ? 'active' : '' ?>">Monthly Summary</a>
+      <a href="index.php?tab=attendance&sub=leaves" class="<?= $sub === 'leaves' ? 'active' : '' ?>">Leave Requests<?= $pendingLeaves > 0 ? ' (' . e($pendingLeaves) . ')' : '' ?></a>
+    </div>
+
+    <?php
+    if ($sub === 'monthly') {
+        render_attendance_monthly($user);
+        return;
+    }
+    if ($sub === 'leaves') {
+        render_leave_requests($user);
+        return;
+    }
 
     $sql = "SELECT * FROM students WHERE status = 'Active'";
     $params = [];
@@ -683,15 +840,6 @@ function render_attendance(array $user): void
         if (isset($counts[$a['status']])) $counts[$a['status']]++;
     }
     ?>
-    <div class="page-head">
-      <div>
-        <h1>Daily Attendance</h1>
-        <p class="muted">Mark daily attendance register for <?= e($date) ?></p>
-      </div>
-      <div class="head-actions">
-        <a href="index.php?export=csv&type=attendance" class="btn btn-outline">Export CSV</a>
-      </div>
-    </div>
 
     <div class="kpi-grid">
       <div class="card kpi-card"><div class="kpi-label">Present</div><div class="kpi-value text-green"><?= e($counts['Present']) ?></div></div>
