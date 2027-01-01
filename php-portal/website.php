@@ -109,6 +109,7 @@ $metaDesc = $activePage && $activePage['meta_description'] !== '' ? $activePage[
     .btn-accent{background:var(--accent);color:#fff}.btn-accent:hover{filter:brightness(.93)}
     .btn-dark{background:var(--p-mid);color:#fff}.btn-dark:hover{background:var(--p-dark)}
     .btn-ghost{background:#fff;color:var(--p-dark);border-color:#cbd5e1}
+    .btn-cms{background:#0d9488;color:#fff;box-shadow:0 2px 8px rgba(13,148,136,.28)}.btn-cms:hover{background:#0f766e}
     .btn-sm{padding:7px 13px;font-size:12.5px}
     .hero{background:linear-gradient(135deg,var(--p-dark) 0%,var(--p-mid) 100%);color:#fff;padding:64px 0 56px}
     .hero-grid{display:grid;grid-template-columns:1.3fr .9fr;gap:36px;align-items:center}
@@ -176,7 +177,7 @@ $metaDesc = $activePage && $activePage['meta_description'] !== '' ? $activePage[
         <a href="website.php#contact">Contact</a>
         <a href="verify.php">Verify Cert</a>
         <a href="apply.php" class="btn btn-accent btn-sm">Apply Online</a>
-        <a href="index.php?login=student" class="btn btn-dark btn-sm" title="Student CMS Login">CMS Login</a>
+        <a href="index.php?login=cms" class="btn btn-cms btn-sm" title="Student & Teacher CMS Login">CMS Login</a>
       </nav>
     </div>
   </header>
@@ -382,13 +383,13 @@ $metaDesc = $activePage && $activePage['meta_description'] !== '' ? $activePage[
         </div>
         <div style="font-size:13px;line-height:2">
           <strong style="color:#fff">Portals</strong><br>
-          <a href="index.php?login=student">Student CMS Login</a><br>
+          <a href="index.php?login=cms">Student &amp; Teacher CMS Login</a><br>
           <a href="kiosk.php?mode=checkin">Attendance Kiosk</a>
         </div>
       </div>
       <div class="foot-bottom">
         <span>© <?= e(date('Y')) ?> <?= e($settings['name']) ?>. All rights reserved.</span>
-        <a href="index.php?login=staff" class="foot-lock" title="Staff Sign In" aria-label="Staff Sign In" rel="nofollow">
+        <a href="index.php?login=admin" class="foot-lock" title="Admin Sign In" aria-label="Admin Sign In" rel="nofollow">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect>
             <path d="M7 11V7a5 5 0 0 1 10 0v4"></path>

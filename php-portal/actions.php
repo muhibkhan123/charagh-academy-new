@@ -241,9 +241,9 @@ function handle_post_action(): void
         redirect('index.php?tab=dashboard');
     }
 
-    // --- AUTH (separated Student & Staff routes with brute-force rate limiting) ---
+    // --- AUTH (separated CMS [student/teacher] & Admin [super_admin] routes with brute-force rate limiting) ---
     if ($action === 'login') {
-        $loginScope = ($_POST['login_scope'] ?? '') === 'staff' ? 'staff' : 'student';
+        $loginScope = ($_POST['login_scope'] ?? '') === 'admin' ? 'admin' : 'cms';
         $loginRedirect = 'index.php?login=' . $loginScope;
         $username = strtolower(trim((string) ($_POST['username'] ?? '')));
         $password = (string) ($_POST['password'] ?? '');
@@ -255,14 +255,14 @@ function handle_post_action(): void
         $stmt->execute([$username]);
         $user = $stmt->fetch();
         $roleAllowed = $user && (
-            ($loginScope === 'student' && $user['role'] === 'student') ||
-            ($loginScope === 'staff' && $user['role'] !== 'student')
+            ($loginScope === 'cms' && in_array((string) $user['role'], ['student', 'teacher'], true)) ||
+            ($loginScope === 'admin' && (string) $user['role'] === 'super_admin')
         );
         if (!$user || !$roleAllowed || !password_verify($password, (string) $user['password_hash'])) {
             if ($username !== '') {
                 record_failed_login($username);
             }
-            flash($loginScope === 'student' ? 'Invalid student username or password.' : 'Invalid staff username or password.', 'error');
+            flash($loginScope === 'cms' ? 'Invalid student or teacher credentials.' : 'Invalid admin credentials.', 'error');
             redirect($loginRedirect);
         }
         clear_failed_logins($username);

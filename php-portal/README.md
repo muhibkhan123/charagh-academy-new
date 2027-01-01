@@ -32,7 +32,7 @@ A complete, standalone **PHP 8+ (PDO)** edition of **The Charagh Academy Portal*
   - **Student 360° Dossier (`student_view`)** with contact/fee/attendance/marks/library/tickets & **Behavior, Warnings & Achievements Log**
   - **Batch Graduation / Promotion Tool**, printable **Profit & Loss Statements** (`print.php?doc=pnl`), **Exam Admit Cards** (`print.php?doc=admit`), **Batch ID Card Sheets** (`print.php?doc=batch_idcards`), and **System Health & Maintenance** pruning
   - **Public Website CMS & Live Academy Website (`website.php`)** shown by default on `/` (`index.php`), with hero/theme controls, custom SEO pages (`website.php?page=slug`), live courses & events, photo gallery (`uploads/gallery/`), testimonials, FAQ accordions, and CSRF + rate-limited contact inbox with 1-click conversion to Admissions inquiries
-  - **Separated Login Security:** header **CMS Login** button (`index.php?login=student`) accepts only student accounts, while the subtle **footer lock icon** (`index.php?login=staff`, `noindex, nofollow`) accepts only staff/admin accounts — both with CSRF and brute-force lockout protection
+  - **Separated Login Security:** teal header **CMS Login** button (`index.php?login=cms`) accepts only **student & teacher** accounts, while the subtle **footer lock icon** (`index.php?login=admin`, `noindex, nofollow`) accepts only **super_admin** accounts — both with CSRF and brute-force lockout protection
   - **Campus Kiosk Manager & Display Terminal (`kiosk.php`)** with scheduled TV digital signage slides, scrolling ticker, live timetable panel, dark/light themes, and optional PIN-protected **Student Self Check-In (`kiosk.php?mode=checkin`)** with automatic Late detection
   - Apache `.htaccess` hardening and PWA `manifest.json`
 

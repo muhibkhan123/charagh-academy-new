@@ -19,7 +19,7 @@ $user = current_user();
 $flashes = pop_flashes();
 $needsSetup = !has_admin_account();
 $loginMode = (string) ($_GET['login'] ?? '');
-if (!in_array($loginMode, ['student', 'staff'], true)) {
+if (!in_array($loginMode, ['cms', 'admin'], true)) {
     $loginMode = '';
 }
 
@@ -29,7 +29,7 @@ if (!$needsSetup && !$user && $loginMode === '') {
     exit;
 }
 
-if (!$needsSetup && !$user && $loginMode === 'staff') {
+if (!$needsSetup && !$user && $loginMode === 'admin') {
     header('X-Robots-Tag: noindex, nofollow');
 }
 
@@ -80,7 +80,7 @@ if ($user) {
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="theme-color" content="#082740">
-  <?php if (!$user && $loginMode === 'staff'): ?>
+  <?php if (!$user && $loginMode === 'admin'): ?>
     <meta name="robots" content="noindex, nofollow">
   <?php endif; ?>
   <link rel="manifest" href="manifest.json">
@@ -268,13 +268,13 @@ if ($user) {
     </div>
   </div>
 <?php elseif (!$user): ?>
-  <?php $isStaffLogin = ($loginMode === 'staff'); ?>
+  <?php $isAdminLogin = ($loginMode === 'admin'); ?>
   <div class="auth-wrap">
     <div class="auth-card">
       <div class="auth-brand">
         <img src="<?= e($settings['logo']) ?>" alt="Academy Logo">
         <h1><?= e($settings['name']) ?></h1>
-        <p class="muted sm"><?= $isStaffLogin ? 'Staff &amp; Administration Access' : 'Student CMS Portal Login' ?></p>
+        <p class="muted sm"><?= $isAdminLogin ? 'Administrator Access Only' : 'Student &amp; Teacher CMS Login' ?></p>
       </div>
       <?php foreach ($flashes as $f): ?>
         <div class="flash flash-<?= e($f['type']) ?>"><?= e($f['text']) ?></div>
@@ -282,27 +282,27 @@ if ($user) {
       <form method="post" class="stack">
         <?= csrf_field() ?>
         <input type="hidden" name="action" value="login">
-        <input type="hidden" name="login_scope" value="<?= $isStaffLogin ? 'staff' : 'student' ?>">
+        <input type="hidden" name="login_scope" value="<?= $isAdminLogin ? 'admin' : 'cms' ?>">
         <label style="display:flex;flex-direction:column;gap:4px;font-size:12px;font-weight:700">
-          <?= $isStaffLogin ? 'Staff Username' : 'Student Username / ID' ?>
-          <input type="text" name="username" required autofocus autocomplete="username" placeholder="<?= $isStaffLogin ? 'Enter staff username' : 'e.g. std_1' ?>">
+          <?= $isAdminLogin ? 'Admin Username' : 'Student / Teacher Username' ?>
+          <input type="text" name="username" required autofocus autocomplete="username" placeholder="<?= $isAdminLogin ? 'Enter admin username' : 'e.g. std_1 or teacher username' ?>">
         </label>
         <label style="display:flex;flex-direction:column;gap:4px;font-size:12px;font-weight:700">
           Password
           <input type="password" name="password" required autocomplete="current-password">
         </label>
-        <button type="submit" class="btn btn-primary" style="justify-content:center;padding:11px"><?= $isStaffLogin ? 'Secure Staff Sign In' : 'Sign In to Student CMS' ?></button>
+        <button type="submit" class="btn <?= $isAdminLogin ? 'btn-primary' : '' ?>" style="justify-content:center;padding:11px<?= $isAdminLogin ? '' : ';background:#0d9488;color:#fff' ?>"><?= $isAdminLogin ? 'Secure Admin Sign In' : 'Sign In to CMS Portal' ?></button>
       </form>
       <p class="muted xs center" style="margin-top:14px">
         <a href="website.php" class="link-sm">← Back to Website</a>
-        <?php if ($isStaffLogin): ?>
+        <?php if ($isAdminLogin): ?>
           &nbsp;·&nbsp; <a href="kiosk.php" class="link-sm">Campus Kiosk</a>
         <?php else: ?>
           &nbsp;·&nbsp; <a href="apply.php" class="link-sm">Apply Online</a>
           &nbsp;·&nbsp; <a href="verify.php" class="link-sm">Verify Certificate</a>
         <?php endif; ?>
       </p>
-      <p class="muted xs center" style="margin-top:6px"><?= $isStaffLogin ? 'Protected Admin Gateway · Brute-Force Lockout Enabled' : 'Student Self-Service Portal · Encrypted Sign In' ?></p>
+      <p class="muted xs center" style="margin-top:6px"><?= $isAdminLogin ? 'Protected Admin Gateway · Brute-Force Lockout Enabled' : 'For Students &amp; Teachers Only · Encrypted Sign In' ?></p>
     </div>
   </div>
 <?php else: ?>
