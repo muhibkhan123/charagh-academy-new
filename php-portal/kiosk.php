@@ -7,6 +7,7 @@ ensure_schema();
 $settings = get_settings();
 $pdo = db();
 $today = today_iso();
+header('X-Robots-Tag: noindex, nofollow');
 
 if (($settings['kiosk_enabled'] ?? '1') === '0') {
     http_response_code(503);

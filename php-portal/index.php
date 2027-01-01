@@ -80,12 +80,12 @@ if ($user) {
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="theme-color" content="#082740">
-  <?php if (!$user && $loginMode === 'admin'): ?>
+  <?php if (!$user && in_array($loginMode, ['cms', 'admin'], true)): ?>
     <meta name="robots" content="noindex, nofollow">
   <?php endif; ?>
   <link rel="manifest" href="manifest.json">
-  <link rel="icon" href="<?= e($settings['logo']) ?>">
-  <title><?= e($settings['name']) ?> — PHP Portal</title>
+  <link rel="icon" type="image/png" href="<?= e(is_file(__DIR__ . '/assets/logo-192.png') && $settings['logo'] === 'assets/logo.png' ? 'assets/logo-192.png' : $settings['logo']) ?>">
+  <title><?= e($settings['name']) ?> — <?= !$user ? ($loginMode === 'admin' ? 'Admin Sign In' : 'CMS Login') : 'Portal' ?></title>
   <style>
     :root{
       --navy-950:#082740;--navy-900:#0b3b60;--navy-800:#114d7b;
@@ -93,6 +93,8 @@ if ($user) {
       --bg:#f8fafc;--card:#ffffff;--border:#e2e8f0;--text:#0f172a;--muted:#64748b;
     }
     *{box-sizing:border-box}
+    :focus-visible{outline:3px solid var(--gold-500);outline-offset:2px;border-radius:6px}
+    @media(prefers-reduced-motion:reduce){*,*::before,*::after{transition-duration:0.01ms !important;animation-duration:0.01ms !important}}
     body{margin:0;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:var(--bg);color:var(--text);font-size:14px;line-height:1.45}
     a{color:var(--navy-900);text-decoration:none}
     .shell{display:flex;min-height:100vh}

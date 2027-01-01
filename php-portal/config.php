@@ -112,6 +112,47 @@ function safe_url(?string $url): string
     return '';
 }
 
+function site_base_url(): string
+{
+    $configured = rtrim(trim(env_val('SITE_URL', '')), '/');
+    if ($configured !== '' && preg_match('#^https?://[a-zA-Z0-9.-]+(?::\d+)?(?:/.*)?$#', $configured)) {
+        return $configured;
+    }
+    $https = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off') || (($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '') === 'https');
+    $scheme = $https ? 'https' : 'http';
+    $host = (string) ($_SERVER['HTTP_HOST'] ?? '');
+    if ($host === '' || !preg_match('/^[a-zA-Z0-9.:-]+$/', $host)) {
+        return '';
+    }
+    $dir = str_replace('\\', '/', dirname((string) ($_SERVER['SCRIPT_NAME'] ?? '/')));
+    $dir = ($dir === '/' || $dir === '.' || $dir === '') ? '' : rtrim($dir, '/');
+    return $scheme . '://' . $host . $dir;
+}
+
+function seo_canonical(string $relativePath = ''): string
+{
+    $base = site_base_url();
+    if ($base === '') {
+        return '';
+    }
+    $rel = ltrim($relativePath, '/');
+    return $rel === '' ? $base . '/' : $base . '/' . $rel;
+}
+
+function seo_meta_desc(string $text, int $max = 158): string
+{
+    $clean = trim((string) preg_replace('/\s+/', ' ', strip_tags($text)));
+    if (strlen($clean) <= $max) {
+        return $clean;
+    }
+    $cut = substr($clean, 0, $max - 1);
+    $sp = strrpos($cut, ' ');
+    if ($sp !== false && $sp > 80) {
+        $cut = substr($cut, 0, $sp);
+    }
+    return rtrim($cut, " ,.;:-") . '…';
+}
+
 function wa_link(?string $phone, string $message = ''): string
 {
     $digits = preg_replace('/\D+/', '', (string) $phone);

@@ -1,0 +1,16 @@
+# Production domain PENDING: replace [domain] below and set SITE_URL in .env before launch.
+User-agent: *
+Allow: /
+Allow: /website.php
+Allow: /apply.php
+Allow: /verify.php
+Allow: /sitemap.php
+
+Disallow: /data/
+Disallow: /kiosk.php
+Disallow: /print.php
+Disallow: /qa_check.php
+Disallow: /index.php?login=admin
+Disallow: /index.php?tab=
+
+Sitemap: https://[domain]/sitemap.php
