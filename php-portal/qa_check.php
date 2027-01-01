@@ -17,7 +17,7 @@ function fail(string $msg): void { global $failed; $failed++; echo "[FAIL] {$msg
 // 1. Required files & security hardening
 $required = [
     'config.php', 'db.php', 'actions.php', 'index.php', 'website.php',
-    'apply.php', 'verify.php', 'kiosk.php', 'views_pro.php', 'views_suite.php', 'sitemap.php', 'robots.txt',
+    'apply.php', 'verify.php', 'kiosk.php', 'views_pro.php', 'views_suite.php', 'views_branches.php', 'sitemap.php', 'robots.txt',
     'manifest.json', '.htaccess', 'schema.mysql.sql',
     'data/.htaccess', 'uploads/.htaccess', 'uploads/gallery/.htaccess',
     'assets/logo.png', 'assets/logo-192.png',
@@ -43,7 +43,7 @@ try {
         'scholarships', 'scholarship_awards', 'batches', 'fee_reminders',
         'alumni', 'exam_schedules', 'gate_passes', 'transport_routes',
         'transport_allocations', 'syllabus_units', 'store_items', 'store_sales',
-        'guardian_logs',
+        'guardian_logs', 'branches', 'branch_transfers',
         'login_attempts', 'audit_logs',
     ];
     $driver = $pdo->getAttribute(PDO::ATTR_DRIVER_NAME);

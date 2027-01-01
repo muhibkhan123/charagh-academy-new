@@ -6,8 +6,13 @@ function render_dashboard(array $user): void
     $pdo = db();
     $today = today_iso();
     $month = current_month();
+    $activeBranchId = active_branch_id($user);
+    $bs = branch_scope_sql($user);
+    $bsS = branch_scope_sql($user, 's');
 
-    $students = $pdo->query('SELECT * FROM students ORDER BY id DESC')->fetchAll();
+    $stStmt = $pdo->prepare('SELECT * FROM students WHERE 1=1' . $bs['sql'] . ' ORDER BY id DESC');
+    $stStmt->execute($bs['params']);
+    $students = $stStmt->fetchAll();
     $activeCount = 0;
     $totalArrears = 0.0;
     $defaulters = [];
@@ -31,8 +36,8 @@ function render_dashboard(array $user): void
     $monthExpense = 0.0;
     $chartMonths = [];
     if (has_perm($user, 'viewRevenue')) {
-        $txStmt = $pdo->prepare('SELECT tx_type, SUM(amount) AS total FROM transactions WHERE tx_date LIKE ? GROUP BY tx_type');
-        $txStmt->execute([$month . '%']);
+        $txStmt = $pdo->prepare('SELECT tx_type, SUM(amount) AS total FROM transactions WHERE tx_date LIKE ?' . $bs['sql'] . ' GROUP BY tx_type');
+        $txStmt->execute(array_merge([$month . '%'], $bs['params']));
         foreach ($txStmt->fetchAll() as $row) {
             if ($row['tx_type'] === 'income') $monthIncome = (float) $row['total'];
             else $monthExpense = (float) $row['total'];
@@ -41,8 +46,8 @@ function render_dashboard(array $user): void
         for ($i = 5; $i >= 0; $i--) {
             $m = date('Y-m', strtotime("-{$i} months"));
             $label = date('M', strtotime($m . '-01'));
-            $ms = $pdo->prepare('SELECT tx_type, SUM(amount) AS total FROM transactions WHERE tx_date LIKE ? GROUP BY tx_type');
-            $ms->execute([$m . '%']);
+            $ms = $pdo->prepare('SELECT tx_type, SUM(amount) AS total FROM transactions WHERE tx_date LIKE ?' . $bs['sql'] . ' GROUP BY tx_type');
+            $ms->execute(array_merge([$m . '%'], $bs['params']));
             $inc = 0.0; $exp = 0.0;
             foreach ($ms->fetchAll() as $mr) {
                 if ($mr['tx_type'] === 'income') $inc = (float) $mr['total'];
@@ -52,18 +57,18 @@ function render_dashboard(array $user): void
         }
     }
 
-    $dueLeadsStmt = $pdo->prepare("SELECT COUNT(*) FROM inquiries WHERE status NOT IN ('Converted', 'Lost') AND follow_up_date <= ?");
-    $dueLeadsStmt->execute([$today]);
+    $dueLeadsStmt = $pdo->prepare("SELECT COUNT(*) FROM inquiries WHERE status NOT IN ('Converted', 'Lost') AND follow_up_date <= ?" . $bs['sql']);
+    $dueLeadsStmt->execute(array_merge([$today], $bs['params']));
     $dueLeads = (int) $dueLeadsStmt->fetchColumn();
 
-    $overdueInstStmt = $pdo->prepare("SELECT COUNT(*) FROM installments WHERE status = 'Pending' AND due_date < ?");
-    $overdueInstStmt->execute([$today]);
+    $overdueInstStmt = $pdo->prepare("SELECT COUNT(*) FROM installments i JOIN students s ON s.id = i.student_id WHERE i.status = 'Pending' AND i.due_date < ?" . $bsS['sql']);
+    $overdueInstStmt->execute(array_merge([$today], $bsS['params']));
     $overdueInst = (int) $overdueInstStmt->fetchColumn();
 
     $pendingSubs = (int) $pdo->query("SELECT COUNT(*) FROM submissions WHERE status = 'Submitted'")->fetchColumn();
 
-    $attStmt = $pdo->prepare('SELECT status, COUNT(*) AS cnt FROM attendance WHERE att_date = ? GROUP BY status');
-    $attStmt->execute([$today]);
+    $attStmt = $pdo->prepare('SELECT a.status, COUNT(*) AS cnt FROM attendance a JOIN students s ON s.id = a.student_id WHERE a.att_date = ?' . $bsS['sql'] . ' GROUP BY a.status');
+    $attStmt->execute(array_merge([$today], $bsS['params']));
     $attPresent = 0; $attTotal = 0;
     foreach ($attStmt->fetchAll() as $r) {
         $attTotal += (int) $r['cnt'];
@@ -71,22 +76,28 @@ function render_dashboard(array $user): void
     }
     $attPct = $attTotal > 0 ? round(($attPresent / $attTotal) * 100) : 0;
 
-    $leaders = $pdo->query("
+    $leadStmt = $pdo->prepare("
         SELECT s.id, s.name, s.category,
                SUM(r.score + r.speech_marks) AS got_marks,
                SUM(r.total + r.total_speech_max) AS max_marks
         FROM test_results r
         JOIN students s ON s.id = r.student_id
+        WHERE 1=1 {$bsS['sql']}
         GROUP BY s.id, s.name, s.category
         HAVING SUM(r.total + r.total_speech_max) > 0
         ORDER BY (SUM(r.score + r.speech_marks) / SUM(r.total + r.total_speech_max)) DESC
         LIMIT 5
-    ")->fetchAll();
+    ");
+    $leadStmt->execute($bsS['params']);
+    $leaders = $leadStmt->fetchAll();
 
     $notices = $pdo->query('SELECT * FROM notices ORDER BY pinned DESC, notice_date DESC, id DESC LIMIT 4')->fetchAll();
-    $receipts = has_perm($user, 'feesRead')
-        ? $pdo->query('SELECT * FROM fee_payments ORDER BY id DESC LIMIT 6')->fetchAll()
-        : [];
+    $receipts = [];
+    if (has_perm($user, 'feesRead')) {
+        $recStmt = $pdo->prepare('SELECT * FROM fee_payments WHERE 1=1' . $bs['sql'] . ' ORDER BY id DESC LIMIT 6');
+        $recStmt->execute($bs['params']);
+        $receipts = $recStmt->fetchAll();
+    }
 
     $upcomingStmt = $pdo->prepare('SELECT * FROM calendar_events WHERE event_date >= ? ORDER BY event_date ASC, id DESC LIMIT 5');
     $upcomingStmt->execute([$today]);
@@ -135,9 +146,15 @@ function render_dashboard(array $user): void
     <div class="page-head">
       <div>
         <h1>Dashboard</h1>
-        <p class="muted">Campus overview for <?= e(date('l, d F Y')) ?></p>
+        <p class="muted">
+          <span class="tag tag-gold" style="margin-right:6px"><?= e(branch_name($activeBranchId)) ?></span>
+          Campus overview for <?= e(date('l, d F Y')) ?>
+        </p>
       </div>
       <div class="head-actions">
+        <?php if (($user['role'] ?? '') === 'super_admin'): ?>
+          <a href="index.php?tab=branches" class="btn btn-outline">Branches</a>
+        <?php endif; ?>
         <?php if (has_perm($user, 'studentsWrite')): ?>
           <a href="index.php?tab=students#add-student" class="btn btn-primary">+ Enroll Student</a>
         <?php endif; ?>

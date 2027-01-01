@@ -124,6 +124,18 @@ function handle_ajax_get(): void
                     'url' => 'index.php?tab=transport',
                 ];
             }
+            if (($user['role'] ?? '') === 'super_admin') {
+                $br = $pdo->prepare('SELECT id, branch_code, name, city, status FROM branches WHERE name LIKE ? OR branch_code LIKE ? OR city LIKE ? ORDER BY is_head_office DESC, name ASC LIMIT 4');
+                $br->execute([$like, $like, $like]);
+                foreach ($br->fetchAll() as $r) {
+                    $items[] = [
+                        'group' => 'Branch',
+                        'label' => $r['branch_code'] . ' — ' . $r['name'],
+                        'sub' => trim(($r['city'] ?: 'Campus') . ' · ' . $r['status']),
+                        'url' => 'index.php?tab=branches',
+                    ];
+                }
+            }
         } catch (Throwable) {
             // Ignore if tables not initialized
         }
@@ -156,7 +168,7 @@ function handle_export_get(): void
             'scholarships', 'scholarship_awards', 'batches', 'fee_reminders',
             'alumni', 'exam_schedules', 'gate_passes', 'transport_routes',
             'transport_allocations', 'syllabus_units', 'store_items', 'store_sales',
-            'guardian_logs', 'audit_logs',
+            'guardian_logs', 'branches', 'branch_transfers', 'audit_logs',
         ];
         $payload = ['backupDate' => date('c')];
         foreach ($tables as $t) {
@@ -309,6 +321,40 @@ function handle_export_get(): void
                 fputcsv($out, array_map('csv_cell', [
                     $l['log_date'], $l['student_id'], $l['contact_person'], $l['phone'], $l['channel'],
                     $l['topic'], $l['summary'], $l['follow_up_date'], $l['status'], $l['logged_by'],
+                ]));
+            }
+        } elseif ($type === 'branches') {
+            if (($user['role'] ?? '') !== 'super_admin') {
+                fputcsv($out, ['Access denied']);
+                fclose($out);
+                exit;
+            }
+            $month = current_month();
+            fputcsv($out, ['Code', 'Branch Name', 'City', 'Manager', 'Phone', 'Status', 'HQ', 'Active Students', 'Total Students', 'Month Income', 'Month Expense', 'Net Cashflow', 'Arrears', 'Monthly Target', 'Target %']);
+            foreach (all_branches(false) as $b) {
+                $bid = (int) $b['id'];
+                $stAct = db()->prepare("SELECT COUNT(*) FROM students WHERE branch_id = ? AND status = 'Active'");
+                $stAct->execute([$bid]);
+                $actCount = (int) $stAct->fetchColumn();
+                $stAll = db()->prepare('SELECT COUNT(*) FROM students WHERE branch_id = ?');
+                $stAll->execute([$bid]);
+                $allCount = (int) $stAll->fetchColumn();
+                $arrStmt = db()->prepare("SELECT COALESCE(SUM(CASE WHEN (total_fee - discount - paid) > 0 THEN (total_fee - discount - paid) ELSE 0 END), 0) FROM students WHERE branch_id = ? AND status != 'Dropped'");
+                $arrStmt->execute([$bid]);
+                $arrears = (float) $arrStmt->fetchColumn();
+                $txS = db()->prepare('SELECT tx_type, COALESCE(SUM(amount),0) AS tot FROM transactions WHERE branch_id = ? AND tx_date LIKE ? GROUP BY tx_type');
+                $txS->execute([$bid, $month . '%']);
+                $inc = 0.0; $exp = 0.0;
+                foreach ($txS->fetchAll() as $tr) {
+                    if ($tr['tx_type'] === 'income') $inc = (float) $tr['tot'];
+                    else $exp = (float) $tr['tot'];
+                }
+                $target = (float) ($b['monthly_target_revenue'] ?? 0);
+                $pct = $target > 0 ? round(($inc / $target) * 100, 1) : 0;
+                fputcsv($out, array_map('csv_cell', [
+                    $b['branch_code'], $b['name'], $b['city'], $b['manager_name'], $b['phone'],
+                    $b['status'], (int) $b['is_head_office'] === 1 ? 'Yes' : 'No',
+                    $actCount, $allCount, $inc, $exp, $inc - $exp, $arrears, $target, $pct . '%',
                 ]));
             }
         }
@@ -568,22 +614,23 @@ function handle_post_action(): void
             log_activity("Updated student #{$id}: {$name}", 'info');
             flash('Student record updated.', 'success');
         } else {
-            $stmt = $pdo->prepare('INSERT INTO students (name, fname, phone, guardian_phone, cnic, address, gender, category, duration, batch, total_fee, discount, paid, enroll_date, status, notes, photo) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)');
-            $stmt->execute([$name, $fname, $phone, $guardianPhone, $cnic, $address, $gender, $category, $duration, $batch, $totalFee, $discount, $paid, $enrollDate, $status, $notes, $uploadedPhoto ?? '']);
+            $targetBranch = target_branch_for_insert($user);
+            $stmt = $pdo->prepare('INSERT INTO students (name, fname, phone, guardian_phone, cnic, address, gender, category, duration, batch, total_fee, discount, paid, enroll_date, status, notes, photo, branch_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)');
+            $stmt->execute([$name, $fname, $phone, $guardianPhone, $cnic, $address, $gender, $category, $duration, $batch, $totalFee, $discount, $paid, $enrollDate, $status, $notes, $uploadedPhoto ?? '', $targetBranch]);
             $newId = (int) $pdo->lastInsertId();
             $initialPass = $portalPass !== '' ? $portalPass : bin2hex(random_bytes(4));
             $uname = "std_{$newId}";
-            $pdo->prepare('INSERT INTO users (username, password_hash, role, name, phone, student_id, active) VALUES (?,?,?,?,?,?,1)')
-                ->execute([$uname, password_hash($initialPass, PASSWORD_DEFAULT), 'student', $name, $phone, $newId]);
+            $pdo->prepare('INSERT INTO users (username, password_hash, role, name, phone, student_id, active, branch_id) VALUES (?,?,?,?,?,?,1,?)')
+                ->execute([$uname, password_hash($initialPass, PASSWORD_DEFAULT), 'student', $name, $phone, $newId, $targetBranch]);
             if ($paid > 0) {
                 $recNo = 'REC-' . substr((string) time(), -6);
                 $arrearsAfter = max(0.0, ($totalFee - $discount) - $paid);
-                $pdo->prepare('INSERT INTO fee_payments (receipt_no, student_id, student_name, course, amount, method, pay_date, note, received_by, arrears_after) VALUES (?,?,?,?,?,?,?,?,?,?)')
-                    ->execute([$recNo, $newId, $name, $category, $paid, 'Cash', $enrollDate, 'Admission deposit', $user['name'], $arrearsAfter]);
-                $pdo->prepare('INSERT INTO transactions (tx_type, amount, category, description, tx_date, reference_receipt) VALUES (?,?,?,?,?,?)')
-                    ->execute(['income', $paid, 'Student Fees', "Admission fee from {$name} (Reg #{$newId})", $enrollDate, $recNo]);
+                $pdo->prepare('INSERT INTO fee_payments (receipt_no, student_id, student_name, course, amount, method, pay_date, note, received_by, arrears_after, branch_id) VALUES (?,?,?,?,?,?,?,?,?,?,?)')
+                    ->execute([$recNo, $newId, $name, $category, $paid, 'Cash', $enrollDate, 'Admission deposit', $user['name'], $arrearsAfter, $targetBranch]);
+                $pdo->prepare('INSERT INTO transactions (tx_type, amount, category, description, tx_date, reference_receipt, branch_id) VALUES (?,?,?,?,?,?,?)')
+                    ->execute(['income', $paid, 'Student Fees', "Admission fee from {$name} (Reg #{$newId})", $enrollDate, $recNo, $targetBranch]);
             }
-            log_activity("Enrolled student #{$newId}: {$name}", 'success');
+            log_activity("Enrolled student #{$newId}: {$name} (" . branch_name($targetBranch) . ")", 'success');
             flash("Enrolled {$name} (#{$newId}). Portal login: {$uname} | Password: {$initialPass}", 'success');
         }
         redirect('index.php?tab=students');
@@ -616,8 +663,9 @@ function handle_post_action(): void
                 ->execute([$name, $phone, $email, $course, $source, $status, $followUp, $notes, $id]);
             flash('Inquiry updated.', 'success');
         } else {
-            $pdo->prepare('INSERT INTO inquiries (name, phone, email, course, source, status, follow_up_date, created_date, notes, assigned_to) VALUES (?,?,?,?,?,?,?,?,?,?)')
-                ->execute([$name, $phone, $email, $course, $source, $status, $followUp, today_iso(), $notes, $user['name']]);
+            $targetBranch = target_branch_for_insert($user);
+            $pdo->prepare('INSERT INTO inquiries (name, phone, email, course, source, status, follow_up_date, created_date, notes, assigned_to, branch_id) VALUES (?,?,?,?,?,?,?,?,?,?,?)')
+                ->execute([$name, $phone, $email, $course, $source, $status, $followUp, today_iso(), $notes, $user['name'], $targetBranch]);
             log_activity("Added inquiry: {$name} ({$course})", 'success');
             flash('Inquiry added.', 'success');
         }
@@ -641,13 +689,15 @@ function handle_post_action(): void
         $fee = $course ? (float) $course['default_fee'] : 15000.0;
         $dur = $course ? (string) $course['duration'] : '3 Months';
 
-        $pdo->prepare('INSERT INTO students (name, fname, phone, gender, category, duration, batch, total_fee, discount, paid, enroll_date, status, notes) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)')
-            ->execute([$lead['name'], 'Guardian', $lead['phone'], 'Male', $lead['course'], $dur, 'Morning', $fee, 0, 0, today_iso(), 'Active', "Converted from lead #{$id}"]);
+        $leadBranch = (int) ($lead['branch_id'] ?? target_branch_for_insert($user));
+        if ($leadBranch <= 0) $leadBranch = target_branch_for_insert($user);
+        $pdo->prepare('INSERT INTO students (name, fname, phone, gender, category, duration, batch, total_fee, discount, paid, enroll_date, status, notes, branch_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)')
+            ->execute([$lead['name'], 'Guardian', $lead['phone'], 'Male', $lead['course'], $dur, 'Morning', $fee, 0, 0, today_iso(), 'Active', "Converted from lead #{$id}", $leadBranch]);
         $newId = (int) $pdo->lastInsertId();
         $tempPass = bin2hex(random_bytes(4));
         $uname = "std_{$newId}";
-        $pdo->prepare('INSERT INTO users (username, password_hash, role, name, email, phone, student_id, active) VALUES (?,?,?,?,?,?,?,1)')
-            ->execute([$uname, password_hash($tempPass, PASSWORD_DEFAULT), 'student', $lead['name'], $lead['email'], $lead['phone'], $newId]);
+        $pdo->prepare('INSERT INTO users (username, password_hash, role, name, email, phone, student_id, active, branch_id) VALUES (?,?,?,?,?,?,?,1,?)')
+            ->execute([$uname, password_hash($tempPass, PASSWORD_DEFAULT), 'student', $lead['name'], $lead['email'], $lead['phone'], $newId, $leadBranch]);
         $pdo->prepare("UPDATE inquiries SET status = 'Converted', converted_student_id = ? WHERE id = ?")->execute([$newId, $id]);
         log_activity("Converted lead #{$id} ({$lead['name']}) to Student #{$newId}", 'success');
         flash("Converted {$lead['name']} to Student #{$newId}. Login: {$uname} | Password: {$tempPass}", 'success');
@@ -764,11 +814,13 @@ function handle_post_action(): void
         $arrearsAfter = max(0.0, $arrears - $amount);
         $recNo = 'REC-' . substr((string) time(), -6);
 
+        $stBranch = (int) ($st['branch_id'] ?? target_branch_for_insert($user));
+        if ($stBranch <= 0) $stBranch = default_branch_id();
         $pdo->prepare('UPDATE students SET paid = ? WHERE id = ?')->execute([$newPaid, $studentId]);
-        $pdo->prepare('INSERT INTO fee_payments (receipt_no, student_id, student_name, course, amount, method, pay_date, note, received_by, arrears_after) VALUES (?,?,?,?,?,?,?,?,?,?)')
-            ->execute([$recNo, $studentId, $st['name'], $st['category'], $amount, $method, $payDate, $note, $user['name'], $arrearsAfter]);
-        $pdo->prepare('INSERT INTO transactions (tx_type, amount, category, description, tx_date, reference_receipt) VALUES (?,?,?,?,?,?)')
-            ->execute(['income', $amount, 'Student Fees', "Fee from {$st['name']} (#{$studentId}) via {$method}", $payDate, $recNo]);
+        $pdo->prepare('INSERT INTO fee_payments (receipt_no, student_id, student_name, course, amount, method, pay_date, note, received_by, arrears_after, branch_id) VALUES (?,?,?,?,?,?,?,?,?,?,?)')
+            ->execute([$recNo, $studentId, $st['name'], $st['category'], $amount, $method, $payDate, $note, $user['name'], $arrearsAfter, $stBranch]);
+        $pdo->prepare('INSERT INTO transactions (tx_type, amount, category, description, tx_date, reference_receipt, branch_id) VALUES (?,?,?,?,?,?,?)')
+            ->execute(['income', $amount, 'Student Fees', "Fee from {$st['name']} (#{$studentId}) via {$method}", $payDate, $recNo, $stBranch]);
         if ($instId > 0) {
             $pdo->prepare("UPDATE installments SET status='Paid', paid_date=?, receipt_no=? WHERE id=?")->execute([$payDate, $recNo, $instId]);
         }
@@ -796,8 +848,9 @@ function handle_post_action(): void
     if ($action === 'save_transaction') {
         require_perm('viewRevenue');
         $type = ($_POST['tx_type'] ?? 'expense') === 'income' ? 'income' : 'expense';
-        $pdo->prepare('INSERT INTO transactions (tx_type, amount, category, description, tx_date) VALUES (?,?,?,?,?)')
-            ->execute([$type, max(1.0, (float) ($_POST['amount'] ?? 0)), trim((string) ($_POST['category'] ?? 'Other')), trim((string) ($_POST['description'] ?? '')), trim((string) ($_POST['tx_date'] ?? today_iso()))]);
+        $txBranch = target_branch_for_insert($user);
+        $pdo->prepare('INSERT INTO transactions (tx_type, amount, category, description, tx_date, branch_id) VALUES (?,?,?,?,?,?)')
+            ->execute([$type, max(1.0, (float) ($_POST['amount'] ?? 0)), trim((string) ($_POST['category'] ?? 'Other')), trim((string) ($_POST['description'] ?? '')), trim((string) ($_POST['tx_date'] ?? today_iso())), $txBranch]);
         log_activity("Logged {$type}: " . trim((string) ($_POST['description'] ?? '')), 'success');
         flash('Transaction saved.', 'success');
         redirect('index.php?tab=finances');
@@ -826,8 +879,8 @@ function handle_post_action(): void
         $rec = $stmt->fetch();
         $month = current_month();
         if ($rec && $rec['last_posted_month'] !== $month) {
-            $pdo->prepare('INSERT INTO transactions (tx_type, amount, category, description, tx_date) VALUES (?,?,?,?,?)')
-                ->execute(['expense', (float) $rec['amount'], $rec['category'], "{$rec['title']} ({$month})", today_iso()]);
+            $pdo->prepare('INSERT INTO transactions (tx_type, amount, category, description, tx_date, branch_id) VALUES (?,?,?,?,?,?)')
+                ->execute(['expense', (float) $rec['amount'], $rec['category'], "{$rec['title']} ({$month})", today_iso(), target_branch_for_insert($user)]);
             $pdo->prepare('UPDATE recurring_expenses SET last_posted_month = ? WHERE id = ?')->execute([$month, $id]);
             log_activity("Posted recurring bill: {$rec['title']}", 'info');
             flash("Posted {$rec['title']} for {$month}.", 'success');
@@ -855,7 +908,8 @@ function handle_post_action(): void
             $pdo->prepare('UPDATE staff_profiles SET name=?, designation=?, department=?, phone=?, cnic=?, joining_date=?, monthly_salary=?, bank_details=?, active=? WHERE id=?')->execute($data);
             flash('Staff profile updated.', 'success');
         } else {
-            $pdo->prepare('INSERT INTO staff_profiles (name, designation, department, phone, cnic, joining_date, monthly_salary, bank_details, active) VALUES (?,?,?,?,?,?,?,?,?)')->execute($data);
+            $data[] = target_branch_for_insert($user);
+            $pdo->prepare('INSERT INTO staff_profiles (name, designation, department, phone, cnic, joining_date, monthly_salary, bank_details, active, branch_id) VALUES (?,?,?,?,?,?,?,?,?,?)')->execute($data);
             flash('Staff member added.', 'success');
         }
         redirect('index.php?tab=hr_payroll');
@@ -908,8 +962,8 @@ function handle_post_action(): void
         $rec = $stmt->fetch();
         if ($rec && $rec['status'] === 'Pending') {
             $pdo->prepare("UPDATE payroll_records SET status='Paid', paid_date=?, method=? WHERE id=?")->execute([today_iso(), $method, $id]);
-            $pdo->prepare('INSERT INTO transactions (tx_type, amount, category, description, tx_date) VALUES (?,?,?,?,?)')
-                ->execute(['expense', (float) $rec['net_salary'], 'Salaries', "Salary {$rec['pay_month']} — {$rec['staff_name']} ({$rec['slip_no']}, {$method})", today_iso()]);
+            $pdo->prepare('INSERT INTO transactions (tx_type, amount, category, description, tx_date, branch_id) VALUES (?,?,?,?,?,?)')
+                ->execute(['expense', (float) $rec['net_salary'], 'Salaries', "Salary {$rec['pay_month']} — {$rec['staff_name']} ({$rec['slip_no']}, {$method})", today_iso(), target_branch_for_insert($user)]);
             log_activity("Paid salary {$rec['slip_no']} to {$rec['staff_name']}", 'success');
             flash('Salary marked Paid and logged in Finances.', 'success');
         }
@@ -1062,9 +1116,13 @@ function handle_post_action(): void
             flash('Username and a password of at least 6 characters are required.', 'warning');
             redirect('index.php?tab=settings');
         }
-        $pdo->prepare('INSERT INTO users (username, password_hash, role, name, category, active, permissions_json) VALUES (?,?,?,?,?,1,?)')
-            ->execute([$uname, password_hash($pass, PASSWORD_DEFAULT), $role, $name, $role === 'teacher' ? $cat : null, $role === 'teacher' ? json_encode(default_teacher_permissions()) : null]);
-        log_activity("Created staff account @{$uname}", 'warning');
+        $staffBranch = (int) ($_POST['branch_id'] ?? target_branch_for_insert($user));
+        if ($staffBranch <= 0 || get_branch($staffBranch) === null) {
+            $staffBranch = default_branch_id();
+        }
+        $pdo->prepare('INSERT INTO users (username, password_hash, role, name, category, active, permissions_json, branch_id) VALUES (?,?,?,?,?,1,?,?)')
+            ->execute([$uname, password_hash($pass, PASSWORD_DEFAULT), $role, $name, $role === 'teacher' ? $cat : null, $role === 'teacher' ? json_encode(default_teacher_permissions()) : null, $staffBranch]);
+        log_activity("Created staff account @{$uname} (" . branch_name($staffBranch) . ")", 'warning');
         flash("Created staff account @{$uname}.", 'success');
         redirect('index.php?tab=settings');
     }
@@ -1314,23 +1372,23 @@ function handle_post_action(): void
         $whitelist = [
             'settings' => ['setting_key', 'setting_value'],
             'courses' => ['id', 'name', 'default_fee', 'duration', 'schedule', 'instructor', 'description'],
-            'students' => ['id', 'name', 'fname', 'phone', 'guardian_phone', 'cnic', 'address', 'gender', 'category', 'duration', 'batch', 'total_fee', 'discount', 'paid', 'enroll_date', 'status', 'notes', 'photo'],
-            'inquiries' => ['id', 'name', 'phone', 'email', 'course', 'source', 'status', 'follow_up_date', 'created_date', 'notes', 'assigned_to', 'converted_student_id'],
-            'fee_payments' => ['id', 'receipt_no', 'student_id', 'student_name', 'course', 'amount', 'method', 'pay_date', 'note', 'received_by', 'arrears_after'],
+            'students' => ['id', 'name', 'fname', 'phone', 'guardian_phone', 'cnic', 'address', 'gender', 'category', 'duration', 'batch', 'total_fee', 'discount', 'paid', 'enroll_date', 'status', 'notes', 'photo', 'branch_id'],
+            'inquiries' => ['id', 'name', 'phone', 'email', 'course', 'source', 'status', 'follow_up_date', 'created_date', 'notes', 'assigned_to', 'converted_student_id', 'branch_id'],
+            'fee_payments' => ['id', 'receipt_no', 'student_id', 'student_name', 'course', 'amount', 'method', 'pay_date', 'note', 'received_by', 'arrears_after', 'branch_id'],
             'installments' => ['id', 'student_id', 'label', 'amount', 'due_date', 'status', 'paid_date', 'receipt_no'],
             'attendance' => ['id', 'att_date', 'student_id', 'course', 'status', 'note', 'marked_by'],
             'timetable' => ['id', 'course', 'batch', 'days_json', 'start_time', 'end_time', 'room', 'instructor', 'topic'],
             'assignments' => ['id', 'title', 'course', 'due_date', 'max_marks', 'instructions', 'created_by', 'created_date', 'attachment_url'],
             'submissions' => ['id', 'assignment_id', 'student_id', 'submitted_date', 'content', 'link_url', 'marks', 'feedback', 'graded_by', 'status'],
             'study_materials' => ['id', 'title', 'course', 'mat_type', 'description', 'url', 'uploaded_by', 'mat_date'],
-            'staff_profiles' => ['id', 'name', 'designation', 'department', 'phone', 'cnic', 'joining_date', 'monthly_salary', 'bank_details', 'active'],
+            'staff_profiles' => ['id', 'name', 'designation', 'department', 'phone', 'cnic', 'joining_date', 'monthly_salary', 'bank_details', 'active', 'branch_id'],
             'staff_attendance' => ['id', 'att_date', 'staff_id', 'status', 'note', 'marked_by'],
             'payroll_records' => ['id', 'slip_no', 'staff_id', 'staff_name', 'designation', 'pay_month', 'base_salary', 'bonus', 'deductions', 'absent_days', 'net_salary', 'status', 'paid_date', 'method', 'note'],
             'recurring_expenses' => ['id', 'title', 'category', 'amount', 'day_of_month', 'last_posted_month'],
             'mcq_bank' => ['id', 'subject', 'question', 'options_json', 'correct_idx'],
             'tests' => ['id', 'title', 'category', 'start_date', 'start_time', 'end_date', 'end_time', 'time_per_question', 'is_published', 'enforce_window', 'shuffle_questions', 'speech_max_marks', 'questions_json'],
             'test_results' => ['id', 'test_id', 'test_title', 'student_id', 'score', 'total', 'speech_marks', 'total_speech_max', 'speech_category', 'speech_description', 'res_date', 'answers_json'],
-            'transactions' => ['id', 'tx_type', 'amount', 'category', 'description', 'tx_date', 'reference_receipt'],
+            'transactions' => ['id', 'tx_type', 'amount', 'category', 'description', 'tx_date', 'reference_receipt', 'branch_id'],
             'notices' => ['id', 'title', 'body', 'audience', 'target_course', 'priority', 'pinned', 'notice_date', 'author'],
             'leave_requests' => ['id', 'student_id', 'from_date', 'to_date', 'reason', 'status', 'reviewed_by', 'review_note', 'created_date'],
             'certificate_issues' => ['id', 'cert_no', 'student_id', 'student_name', 'fname', 'course', 'duration', 'grade', 'percentage', 'issue_date', 'issued_by', 'status'],
@@ -1339,7 +1397,7 @@ function handle_post_action(): void
             'ticket_messages' => ['id', 'ticket_id', 'sender_name', 'sender_role', 'message', 'sent_at'],
             'library_books' => ['id', 'title', 'author', 'isbn', 'category', 'shelf', 'total_copies', 'available_copies', 'created_date'],
             'library_issues' => ['id', 'book_id', 'student_id', 'issue_date', 'due_date', 'return_date', 'late_fee', 'status', 'issued_by'],
-            'assets' => ['id', 'asset_tag', 'name', 'category', 'location', 'condition_status', 'purchase_date', 'cost', 'assigned_to', 'notes'],
+            'assets' => ['id', 'asset_tag', 'name', 'category', 'location', 'condition_status', 'purchase_date', 'cost', 'assigned_to', 'notes', 'branch_id'],
             'student_remarks' => ['id', 'student_id', 'remark_type', 'title', 'details', 'remark_date', 'author'],
             'cms_pages' => ['id', 'slug', 'title', 'subtitle', 'body', 'cta_label', 'cta_url', 'meta_description', 'published', 'sort_order', 'updated_at'],
             'cms_testimonials' => ['id', 'student_name', 'course', 'rating', 'quote', 'approved', 'sort_order', 'created_date'],
@@ -1349,17 +1407,19 @@ function handle_post_action(): void
             'kiosk_slides' => ['id', 'title', 'body', 'slide_type', 'accent_color', 'duration_sec', 'active', 'sort_order', 'start_date', 'end_date'],
             'scholarships' => ['id', 'name', 'scheme_type', 'scheme_value', 'course', 'criteria', 'active', 'created_date'],
             'scholarship_awards' => ['id', 'student_id', 'scholarship_id', 'discount_amount', 'awarded_date', 'awarded_by', 'note'],
-            'batches' => ['id', 'name', 'course', 'shift', 'instructor', 'room', 'start_date', 'end_date', 'capacity', 'fee_override', 'status', 'notes'],
+            'batches' => ['id', 'name', 'course', 'shift', 'instructor', 'room', 'start_date', 'end_date', 'capacity', 'fee_override', 'status', 'notes', 'branch_id'],
             'fee_reminders' => ['id', 'student_id', 'channel', 'template_name', 'message', 'amount_due', 'status', 'promised_date', 'sent_by', 'sent_at', 'note'],
             'alumni' => ['id', 'student_id', 'name', 'course', 'graduation_year', 'employer', 'role_title', 'employment_status', 'package_monthly', 'city', 'phone', 'email', 'placed_date', 'notes'],
-            'exam_schedules' => ['id', 'title', 'course', 'batch', 'exam_date', 'start_time', 'end_time', 'room', 'invigilator', 'total_marks', 'pass_marks', 'status', 'instructions'],
-            'gate_passes' => ['id', 'pass_no', 'student_id', 'pass_type', 'issued_date', 'out_time', 'expected_return', 'actual_return', 'reason', 'approved_by', 'guardian_notified', 'status'],
-            'transport_routes' => ['id', 'route_name', 'vehicle_no', 'driver_name', 'driver_phone', 'departure_time', 'monthly_fee', 'capacity', 'stops', 'active'],
+            'exam_schedules' => ['id', 'title', 'course', 'batch', 'exam_date', 'start_time', 'end_time', 'room', 'invigilator', 'total_marks', 'pass_marks', 'status', 'instructions', 'branch_id'],
+            'gate_passes' => ['id', 'pass_no', 'student_id', 'pass_type', 'issued_date', 'out_time', 'expected_return', 'actual_return', 'reason', 'approved_by', 'guardian_notified', 'status', 'branch_id'],
+            'transport_routes' => ['id', 'route_name', 'vehicle_no', 'driver_name', 'driver_phone', 'departure_time', 'monthly_fee', 'capacity', 'stops', 'active', 'branch_id'],
             'transport_allocations' => ['id', 'route_id', 'student_id', 'stop_name', 'monthly_fee', 'start_date', 'status', 'note'],
             'syllabus_units' => ['id', 'course', 'unit_no', 'title', 'topics', 'planned_hours', 'instructor', 'target_date', 'status', 'completed_date', 'resources_url'],
-            'store_items' => ['id', 'sku', 'name', 'category', 'unit_price', 'stock_qty', 'reorder_level', 'supplier', 'updated_at'],
+            'store_items' => ['id', 'sku', 'name', 'category', 'unit_price', 'stock_qty', 'reorder_level', 'supplier', 'updated_at', 'branch_id'],
             'store_sales' => ['id', 'receipt_no', 'item_id', 'student_id', 'qty', 'unit_price', 'total_amount', 'sale_type', 'sale_date', 'sold_by', 'note'],
             'guardian_logs' => ['id', 'student_id', 'contact_person', 'phone', 'channel', 'topic', 'summary', 'follow_up_date', 'status', 'logged_by', 'log_date'],
+            'branches' => ['id', 'branch_code', 'name', 'city', 'address', 'phone', 'email', 'manager_name', 'opening_hours', 'status', 'is_head_office', 'monthly_target_revenue', 'notes', 'created_at'],
+            'branch_transfers' => ['id', 'transfer_no', 'student_id', 'from_branch_id', 'to_branch_id', 'transfer_date', 'reason', 'transferred_by', 'status', 'note'],
             'audit_logs' => ['id', 'action', 'actor', 'log_time', 'log_type'],
         ];
         $restoredTables = 0;
@@ -2858,6 +2918,214 @@ function handle_post_action(): void
         $pdo->prepare('DELETE FROM guardian_logs WHERE id = ?')->execute([(int) ($_POST['id'] ?? 0)]);
         flash('Guardian log entry deleted.', 'info');
         redirect('index.php?tab=guardian_log');
+    }
+
+    // --- MULTI-BRANCH CAMPUS MANAGEMENT ---
+    if ($action === 'switch_branch') {
+        if (($user['role'] ?? '') !== 'super_admin') {
+            flash('Only administrators can switch branch views.', 'error');
+            redirect($back);
+        }
+        $target = (int) ($_POST['branch_id'] ?? 0);
+        if ($target > 0 && get_branch($target) === null) {
+            flash('Selected branch was not found.', 'error');
+            redirect($back);
+        }
+        $_SESSION['active_branch_id'] = $target;
+        flash('Switched view to: ' . branch_name($target), 'info');
+        redirect($back);
+    }
+
+    if ($action === 'save_branch') {
+        if (($user['role'] ?? '') !== 'super_admin') {
+            flash('Only administrators can manage branches.', 'error');
+            redirect('index.php?tab=dashboard');
+        }
+        $id = (int) ($_POST['id'] ?? 0);
+        $code = strtoupper(preg_replace('/[^A-Z0-9_-]/i', '', trim((string) ($_POST['branch_code'] ?? ''))));
+        $name = trim((string) ($_POST['name'] ?? ''));
+        $city = trim((string) ($_POST['city'] ?? ''));
+        $address = trim((string) ($_POST['address'] ?? ''));
+        $phone = trim((string) ($_POST['phone'] ?? ''));
+        $email = trim((string) ($_POST['email'] ?? ''));
+        $manager = trim((string) ($_POST['manager_name'] ?? ''));
+        $hours = trim((string) ($_POST['opening_hours'] ?? 'Mon–Sat · 8:00 AM – 6:00 PM'));
+        $status = in_array($_POST['status'] ?? 'Active', ['Active', 'Inactive'], true) ? (string) $_POST['status'] : 'Active';
+        $target = max(0.0, (float) ($_POST['monthly_target_revenue'] ?? 0));
+        $notes = trim((string) ($_POST['notes'] ?? ''));
+
+        if ($code === '' || $name === '') {
+            flash('Branch code and campus name are required.', 'warning');
+            redirect('index.php?tab=branches&sub=manage');
+        }
+        try {
+            if ($id > 0) {
+                $existing = get_branch($id);
+                if ($existing && (int) ($existing['is_head_office'] ?? 0) === 1) {
+                    $status = 'Active'; // Head office must stay active
+                }
+                $pdo->prepare('UPDATE branches SET branch_code=?, name=?, city=?, address=?, phone=?, email=?, manager_name=?, opening_hours=?, status=?, monthly_target_revenue=?, notes=? WHERE id=?')
+                    ->execute([$code, $name, $city, $address, $phone, $email, $manager, $hours, $status, $target, $notes, $id]);
+                log_activity("Updated branch {$code} — {$name}", 'info');
+                flash("Branch \"{$name}\" updated.", 'success');
+            } else {
+                $pdo->prepare('INSERT INTO branches (branch_code, name, city, address, phone, email, manager_name, opening_hours, status, is_head_office, monthly_target_revenue, notes, created_at) VALUES (?,?,?,?,?,?,?,?,?,0,?,?,?)')
+                    ->execute([$code, $name, $city, $address, $phone, $email, $manager, $hours, $status, $target, $notes, date('Y-m-d H:i:s')]);
+                log_activity("Created new branch {$code} — {$name}", 'success');
+                flash("Branch \"{$name}\" ({$code}) created.", 'success');
+            }
+        } catch (Throwable) {
+            flash("Branch code \"{$code}\" already exists. Please use a unique code.", 'error');
+        }
+        redirect('index.php?tab=branches&sub=manage');
+    }
+
+    if ($action === 'toggle_branch_status') {
+        if (($user['role'] ?? '') !== 'super_admin') {
+            flash('Only administrators can change branch status.', 'error');
+            redirect('index.php?tab=dashboard');
+        }
+        $id = (int) ($_POST['id'] ?? 0);
+        $b = get_branch($id);
+        if (!$b) {
+            flash('Branch not found.', 'error');
+            redirect('index.php?tab=branches&sub=manage');
+        }
+        if ((int) ($b['is_head_office'] ?? 0) === 1) {
+            flash('Head Office branch cannot be deactivated.', 'warning');
+            redirect('index.php?tab=branches&sub=manage');
+        }
+        $newStatus = ($b['status'] ?? 'Active') === 'Active' ? 'Inactive' : 'Active';
+        $pdo->prepare('UPDATE branches SET status = ? WHERE id = ?')->execute([$newStatus, $id]);
+        log_activity("Set branch {$b['branch_code']} status to {$newStatus}", 'warning');
+        flash("Branch \"{$b['name']}\" marked {$newStatus}.", 'success');
+        redirect('index.php?tab=branches&sub=manage');
+    }
+
+    if ($action === 'set_head_office') {
+        if (($user['role'] ?? '') !== 'super_admin') {
+            flash('Only administrators can designate Head Office.', 'error');
+            redirect('index.php?tab=dashboard');
+        }
+        $id = (int) ($_POST['id'] ?? 0);
+        $b = get_branch($id);
+        if (!$b) {
+            flash('Branch not found.', 'error');
+            redirect('index.php?tab=branches&sub=manage');
+        }
+        $pdo->beginTransaction();
+        try {
+            $pdo->exec('UPDATE branches SET is_head_office = 0');
+            $pdo->prepare("UPDATE branches SET is_head_office = 1, status = 'Active' WHERE id = ?")->execute([$id]);
+            $pdo->commit();
+            log_activity("Designated {$b['name']} ({$b['branch_code']}) as Head Office", 'warning');
+            flash("\"{$b['name']}\" is now the Head Office campus.", 'success');
+        } catch (Throwable) {
+            if ($pdo->inTransaction()) $pdo->rollBack();
+            flash('Could not update Head Office designation.', 'error');
+        }
+        redirect('index.php?tab=branches&sub=manage');
+    }
+
+    if ($action === 'delete_branch') {
+        if (($user['role'] ?? '') !== 'super_admin') {
+            flash('Only administrators can delete branches.', 'error');
+            redirect('index.php?tab=dashboard');
+        }
+        $id = (int) ($_POST['id'] ?? 0);
+        $b = get_branch($id);
+        if (!$b) {
+            flash('Branch not found.', 'error');
+            redirect('index.php?tab=branches&sub=manage');
+        }
+        if ((int) ($b['is_head_office'] ?? 0) === 1) {
+            flash('Head Office cannot be deleted. Transfer HQ designation first.', 'error');
+            redirect('index.php?tab=branches&sub=manage');
+        }
+        $c1 = $pdo->prepare('SELECT COUNT(*) FROM students WHERE branch_id = ?');
+        $c1->execute([$id]);
+        $c2 = $pdo->prepare('SELECT COUNT(*) FROM users WHERE branch_id = ?');
+        $c2->execute([$id]);
+        $c3 = $pdo->prepare('SELECT COUNT(*) FROM staff_profiles WHERE branch_id = ?');
+        $c3->execute([$id]);
+        $linked = (int) $c1->fetchColumn() + (int) $c2->fetchColumn() + (int) $c3->fetchColumn();
+        if ($linked > 0) {
+            flash("Cannot delete \"{$b['name']}\": {$linked} student/staff/user record(s) are still assigned to it. Transfer or reassign them first.", 'error');
+            redirect('index.php?tab=branches&sub=manage');
+        }
+        $pdo->prepare('DELETE FROM branches WHERE id = ?')->execute([$id]);
+        if ((int) ($_SESSION['active_branch_id'] ?? 0) === $id) {
+            $_SESSION['active_branch_id'] = 0;
+        }
+        log_activity("Deleted branch {$b['branch_code']} — {$b['name']}", 'warning');
+        flash("Branch \"{$b['name']}\" deleted.", 'info');
+        redirect('index.php?tab=branches&sub=manage');
+    }
+
+    if ($action === 'transfer_student_branch') {
+        if (($user['role'] ?? '') !== 'super_admin' && !has_perm($user, 'studentsWrite')) {
+            flash('Permission required to transfer students.', 'error');
+            redirect('index.php?tab=dashboard');
+        }
+        $studentId = (int) ($_POST['student_id'] ?? 0);
+        $toBranchId = (int) ($_POST['to_branch_id'] ?? 0);
+        $transferDate = preg_match('/^\d{4}-\d{2}-\d{2}$/', (string) ($_POST['transfer_date'] ?? '')) ? (string) $_POST['transfer_date'] : today_iso();
+        $reason = trim((string) ($_POST['reason'] ?? ''));
+        $note = trim((string) ($_POST['note'] ?? ''));
+
+        $stQ = $pdo->prepare('SELECT * FROM students WHERE id = ? LIMIT 1');
+        $stQ->execute([$studentId]);
+        $student = $stQ->fetch();
+        $toBranch = get_branch($toBranchId);
+
+        if (!$student || !$toBranch) {
+            flash('Please select a valid student and destination branch.', 'warning');
+            redirect('index.php?tab=branches&sub=transfers');
+        }
+        $fromBranchId = (int) ($student['branch_id'] ?? default_branch_id());
+        if ($fromBranchId <= 0) $fromBranchId = default_branch_id();
+        if ($fromBranchId === $toBranchId) {
+            flash('Student is already enrolled at that branch.', 'warning');
+            redirect('index.php?tab=branches&sub=transfers');
+        }
+        if (($toBranch['status'] ?? 'Active') !== 'Active') {
+            flash('Cannot transfer a student to an inactive branch.', 'error');
+            redirect('index.php?tab=branches&sub=transfers');
+        }
+
+        $trfNo = 'TRF-' . date('Ymd') . '-' . strtoupper(substr(bin2hex(random_bytes(2)), 0, 4));
+        $pdo->beginTransaction();
+        try {
+            $pdo->prepare('UPDATE students SET branch_id = ? WHERE id = ?')->execute([$toBranchId, $studentId]);
+            $pdo->prepare("UPDATE users SET branch_id = ? WHERE student_id = ? AND role = 'student'")->execute([$toBranchId, $studentId]);
+            $pdo->prepare('INSERT INTO branch_transfers (transfer_no, student_id, from_branch_id, to_branch_id, transfer_date, reason, transferred_by, status, note) VALUES (?,?,?,?,?,?,?,?,?)')
+                ->execute([$trfNo, $studentId, $fromBranchId, $toBranchId, $transferDate, $reason, $user['name'], 'Completed', $note]);
+            $pdo->commit();
+            log_activity("Transferred {$student['name']} (#{$studentId}) from " . branch_name($fromBranchId) . " to {$toBranch['name']} ({$trfNo})", 'warning');
+            flash("Transfer complete ({$trfNo}): {$student['name']} moved to {$toBranch['name']}.", 'success');
+        } catch (Throwable) {
+            if ($pdo->inTransaction()) $pdo->rollBack();
+            flash('Transfer failed. Please try again.', 'error');
+        }
+        redirect('index.php?tab=branches&sub=transfers');
+    }
+
+    if ($action === 'assign_user_branch') {
+        if (($user['role'] ?? '') !== 'super_admin') {
+            flash('Only administrators can assign staff accounts to branches.', 'error');
+            redirect('index.php?tab=dashboard');
+        }
+        $uid = (int) ($_POST['user_id'] ?? 0);
+        $bid = (int) ($_POST['branch_id'] ?? 0);
+        $b = get_branch($bid);
+        if ($uid <= 0 || !$b) {
+            flash('Select a valid account and branch.', 'warning');
+            redirect('index.php?tab=branches&sub=assignments');
+        }
+        $pdo->prepare('UPDATE users SET branch_id = ? WHERE id = ?')->execute([$bid, $uid]);
+        log_activity("Assigned user #{$uid} to branch {$b['name']}", 'info');
+        flash("Account assigned to {$b['name']}.", 'success');
+        redirect('index.php?tab=branches&sub=assignments');
     }
 
     flash('Action completed.', 'info');

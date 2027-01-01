@@ -580,6 +580,34 @@ function ensure_schema(): void
             logged_by VARCHAR(120) NOT NULL,
             log_date VARCHAR(20) NOT NULL
         )",
+        "CREATE TABLE IF NOT EXISTS branches (
+            id {$autoInc},
+            branch_code VARCHAR(30) NOT NULL UNIQUE,
+            name VARCHAR(150) NOT NULL,
+            city VARCHAR(80) DEFAULT '',
+            address VARCHAR(255) DEFAULT '',
+            phone VARCHAR(40) DEFAULT '',
+            email VARCHAR(140) DEFAULT '',
+            manager_name VARCHAR(120) DEFAULT '',
+            opening_hours VARCHAR(120) DEFAULT 'Mon–Sat · 8:00 AM – 6:00 PM',
+            status VARCHAR(20) NOT NULL DEFAULT 'Active',
+            is_head_office INT NOT NULL DEFAULT 0,
+            monthly_target_revenue DECIMAL(12,2) NOT NULL DEFAULT 0,
+            notes TEXT DEFAULT '',
+            created_at VARCHAR(30) NOT NULL
+        )",
+        "CREATE TABLE IF NOT EXISTS branch_transfers (
+            id {$autoInc},
+            transfer_no VARCHAR(40) NOT NULL UNIQUE,
+            student_id INT NOT NULL,
+            from_branch_id INT NOT NULL,
+            to_branch_id INT NOT NULL,
+            transfer_date VARCHAR(20) NOT NULL,
+            reason TEXT DEFAULT '',
+            transferred_by VARCHAR(120) NOT NULL,
+            status VARCHAR(20) NOT NULL DEFAULT 'Completed',
+            note TEXT DEFAULT ''
+        )",
     ];
 
     foreach ($queries as $sql) {
@@ -610,6 +638,35 @@ function ensure_schema(): void
         // Ignore if already exists
     }
 
+    // Safe runtime migration: add branch_id INT NOT NULL DEFAULT 1 to branch-scoped tables
+    $branchTables = [
+        'users', 'students', 'inquiries', 'fee_payments', 'transactions',
+        'batches', 'staff_profiles', 'assets', 'store_items',
+        'transport_routes', 'gate_passes', 'exam_schedules',
+    ];
+    foreach ($branchTables as $btbl) {
+        try {
+            $hasBranchCol = false;
+            if ($driver === 'mysql') {
+                $colChk = $pdo->query("SHOW COLUMNS FROM `{$btbl}` LIKE 'branch_id'")->fetch();
+                $hasBranchCol = (bool) $colChk;
+            } else {
+                $cols = $pdo->query("PRAGMA table_info({$btbl})")->fetchAll();
+                foreach ($cols as $c) {
+                    if (($c['name'] ?? '') === 'branch_id') {
+                        $hasBranchCol = true;
+                        break;
+                    }
+                }
+            }
+            if (!$hasBranchCol) {
+                $pdo->exec("ALTER TABLE {$btbl} ADD COLUMN branch_id INT NOT NULL DEFAULT 1");
+            }
+        } catch (Throwable) {
+            // Ignore if table missing or column already present
+        }
+    }
+
     // Ensure baseline settings exist
     $countSettings = (int) $pdo->query('SELECT COUNT(*) FROM settings')->fetchColumn();
     if ($countSettings === 0) {
@@ -620,6 +677,35 @@ function ensure_schema(): void
         $ins->execute(['email', 'info@charaghacademy.edu.pk']);
         $ins->execute(['mobile', '0300-0000000']);
         $ins->execute(['logo', 'assets/logo.png']);
+    }
+
+    // Ensure at least one Head Office branch exists for backward compatibility
+    try {
+        if ((int) $pdo->query('SELECT COUNT(*) FROM branches')->fetchColumn() === 0) {
+            $sRows = $pdo->query('SELECT setting_key, setting_value FROM settings')->fetchAll();
+            $sMap = [];
+            foreach ($sRows as $sr) {
+                $sMap[$sr['setting_key']] = $sr['setting_value'];
+            }
+            $pdo->prepare('INSERT INTO branches (branch_code, name, city, address, phone, email, manager_name, opening_hours, status, is_head_office, monthly_target_revenue, notes, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)')
+                ->execute([
+                    'HQ-01',
+                    'Main Campus (HQ)',
+                    'Bannu',
+                    (string) ($sMap['address'] ?? 'Main Campus, Bannu'),
+                    (string) ($sMap['mobile'] ?? '0300-0000000'),
+                    (string) ($sMap['email'] ?? 'info@charaghacademy.edu.pk'),
+                    'Principal / Admin',
+                    'Mon–Sat · 8:00 AM – 6:00 PM',
+                    'Active',
+                    1,
+                    250000,
+                    'Primary head office campus (auto-initialized).',
+                    date('Y-m-d H:i:s'),
+                ]);
+        }
+    } catch (Throwable) {
+        // Ignore if not yet ready
     }
 }
 
@@ -830,5 +916,28 @@ function seed_sample_data(): void
         $si->execute(['TCA-BK-02', 'IT Fundamentals Lab Manual', 'Books', 600, 18, 6, 'TechPrint', $now]);
         $si->execute(['TCA-ST-01', 'Official Academy Notebook', 'Stationery', 180, 4, 10, 'City Stationers', $now]);
         $si->execute(['TCA-CR-01', 'ID Card Lanyard & Holder', 'Uniform', 150, 35, 10, 'Campus Store', $now]);
+    }
+
+    if ((int) $pdo->query('SELECT COUNT(*) FROM branches')->fetchColumn() <= 1) {
+        $brChk = $pdo->prepare('SELECT COUNT(*) FROM branches WHERE branch_code = ?');
+        $brChk->execute(['BR-02']);
+        if ((int) $brChk->fetchColumn() === 0) {
+            $pdo->prepare('INSERT INTO branches (branch_code, name, city, address, phone, email, manager_name, opening_hours, status, is_head_office, monthly_target_revenue, notes, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)')
+                ->execute([
+                    'BR-02',
+                    'City Campus',
+                    'Bannu',
+                    'University Road, Near City Plaza',
+                    '0300-1122002',
+                    'city@charaghacademy.edu.pk',
+                    'Sir Bilal',
+                    'Mon–Sat · 9:00 AM – 7:00 PM',
+                    'Active',
+                    0,
+                    150000,
+                    'Satellite branch for Evening IT & Spoken English cohorts.',
+                    date('Y-m-d H:i:s'),
+                ]);
+        }
     }
 }

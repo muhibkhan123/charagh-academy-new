@@ -9,6 +9,7 @@ require_once __DIR__ . '/views_ent.php';
 require_once __DIR__ . '/views_cms.php';
 require_once __DIR__ . '/views_pro.php';
 require_once __DIR__ . '/views_suite.php';
+require_once __DIR__ . '/views_branches.php';
 
 handle_ajax_get();
 handle_export_get();
@@ -58,6 +59,7 @@ if ($user) {
         $navItems[] = ['profile', 'My Profile'];
     } else {
         $navItems[] = ['dashboard', 'Dashboard'];
+        if ($user['role'] === 'super_admin') $navItems[] = ['branches', 'Branches'];
         if (has_perm($user, 'inquiriesRead')) $navItems[] = ['inquiries', 'Admissions'];
         if (has_perm($user, 'studentsRead')) $navItems[] = ['students', 'Students'];
         if (has_perm($user, 'studentsRead')) $navItems[] = ['batches', 'Batches'];
@@ -152,6 +154,11 @@ if ($user) {
     .theme-btn{background:rgba(255,255,255,.08);color:#e2e8f0;border:1px solid rgba(255,255,255,.16);border-radius:6px;padding:4px 9px;font-size:11.5px;font-weight:700;cursor:pointer;width:100%;margin-bottom:7px}
     .cmd-trigger{margin:10px 10px 0;background:rgba(255,255,255,.08);color:#e2e8f0;border:1px solid rgba(255,255,255,.14);border-radius:8px;padding:7px 10px;display:flex;justify-content:space-between;align-items:center;font-size:12px;cursor:pointer}
     .cmd-trigger kbd{background:rgba(0,0,0,.28);padding:1px 6px;border-radius:4px;font-size:10px}
+    .branch-box{padding:10px 12px 0}
+    .branch-box label{display:block;font-size:10px;text-transform:uppercase;letter-spacing:.06em;color:var(--gold-400);font-weight:700;margin-bottom:4px}
+    .branch-box select{width:100%;background:rgba(255,255,255,.09);color:#fff;border:1px solid rgba(255,255,255,.18);border-radius:7px;padding:6px 8px;font-size:12px;font-weight:600;cursor:pointer}
+    .branch-box select option{color:#0f172a;background:#fff}
+    .branch-pill{background:rgba(200,150,30,.16);border:1px solid rgba(223,177,63,.35);color:#fde68a;border-radius:7px;padding:6px 9px;font-size:11.5px;font-weight:700;display:flex;align-items:center;gap:6px}
     .side-foot{padding:14px 16px;border-top:1px solid rgba(255,255,255,.08);font-size:12px}
     .main{flex:1;min-width:0;padding:22px 26px 40px;max-width:1320px;margin:0 auto;width:100%}
     .mobile-bar{display:none;background:var(--navy-950);color:#fff;padding:10px 14px;align-items:center;justify-content:space-between;gap:8px}
@@ -349,6 +356,32 @@ if ($user) {
           <div class="brand-sub"><?= e(ucfirst(str_replace('_', ' ', (string) $user['role']))) ?></div>
         </div>
       </div>
+      <?php
+      $sbBranches = all_branches(false);
+      $sbActiveBranch = active_branch_id($user);
+      if ($sbBranches):
+      ?>
+        <div class="branch-box">
+          <label for="branchSwitcher">Active Campus</label>
+          <?php if ($user['role'] === 'super_admin'): ?>
+            <form method="post">
+              <?= csrf_field() ?>
+              <input type="hidden" name="action" value="switch_branch">
+              <input type="hidden" name="return_tab" value="<?= e($tab) ?>">
+              <select id="branchSwitcher" name="branch_id" onchange="this.form.submit()">
+                <option value="0" <?= $sbActiveBranch === 0 ? 'selected' : '' ?>>All Branches (HQ)</option>
+                <?php foreach ($sbBranches as $sb): ?>
+                  <option value="<?= e($sb['id']) ?>" <?= $sbActiveBranch === (int) $sb['id'] ? 'selected' : '' ?>>
+                    <?= e($sb['name']) ?><?= (int) ($sb['is_head_office'] ?? 0) === 1 ? ' ★' : '' ?>
+                  </option>
+                <?php endforeach; ?>
+              </select>
+            </form>
+          <?php else: ?>
+            <div class="branch-pill"><?= e(branch_name($sbActiveBranch)) ?></div>
+          <?php endif; ?>
+        </div>
+      <?php endif; ?>
       <?php if ($user['role'] !== 'student'): ?>
         <button type="button" class="cmd-trigger" onclick="window.openCmd && window.openCmd()">
           <span>Quick Search...</span><kbd>Ctrl+K</kbd>
@@ -491,6 +524,7 @@ if ($user) {
               if (has_perm($user, 'reportsRead')) render_reports($user);
               else echo '<div class="card muted">Permission required.</div>';
               break;
+          case 'branches': render_branches($user); break;
           case 'settings': render_settings($user); break;
           case 'logs': render_logs($user); break;
           case 'profile': render_profile($user); break;

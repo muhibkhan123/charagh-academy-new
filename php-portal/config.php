@@ -639,3 +639,89 @@ function time_overlap(string $s1, string $e1, string $s2, string $e2): bool
 {
     return $s1 < $e2 && $s2 < $e1;
 }
+
+// --- MULTI-BRANCH CONTEXT & RBAC SCOPING ENGINE ---
+
+function all_branches(bool $onlyActive = false): array
+{
+    static $cache = [];
+    $key = $onlyActive ? 'active' : 'all';
+    if (isset($cache[$key])) {
+        return $cache[$key];
+    }
+    try {
+        $sql = $onlyActive
+            ? "SELECT * FROM branches WHERE status = 'Active' ORDER BY is_head_office DESC, name ASC, id ASC"
+            : 'SELECT * FROM branches ORDER BY is_head_office DESC, name ASC, id ASC';
+        $cache[$key] = db()->query($sql)->fetchAll();
+    } catch (Throwable) {
+        $cache[$key] = [];
+    }
+    return $cache[$key];
+}
+
+function default_branch_id(): int
+{
+    $branches = all_branches(false);
+    foreach ($branches as $b) {
+        if ((int) ($b['is_head_office'] ?? 0) === 1) {
+            return (int) $b['id'];
+        }
+    }
+    return !empty($branches[0]['id']) ? (int) $branches[0]['id'] : 1;
+}
+
+function get_branch(int $id): ?array
+{
+    if ($id <= 0) {
+        return null;
+    }
+    foreach (all_branches(false) as $b) {
+        if ((int) $b['id'] === $id) {
+            return $b;
+        }
+    }
+    return null;
+}
+
+function branch_name(int $id): string
+{
+    if ($id <= 0) {
+        return 'All Branches (HQ)';
+    }
+    $b = get_branch($id);
+    return $b ? (string) $b['name'] : 'Main Campus';
+}
+
+function active_branch_id(array $user): int
+{
+    if (($user['role'] ?? '') === 'super_admin') {
+        $sess = (int) ($_SESSION['active_branch_id'] ?? 0);
+        if ($sess > 0 && get_branch($sess) !== null) {
+            return $sess;
+        }
+        return 0; // 0 = consolidated view across all branches
+    }
+    $assigned = (int) ($user['branch_id'] ?? 0);
+    if ($assigned > 0 && get_branch($assigned) !== null) {
+        return $assigned;
+    }
+    return default_branch_id();
+}
+
+function target_branch_for_insert(array $user): int
+{
+    $aid = active_branch_id($user);
+    return $aid > 0 ? $aid : default_branch_id();
+}
+
+function branch_scope_sql(array $user, string $alias = ''): array
+{
+    $aid = active_branch_id($user);
+    if ($aid <= 0) {
+        return ['sql' => '', 'params' => []];
+    }
+    $col = $alias !== '' ? $alias . '.branch_id' : 'branch_id';
+    return ['sql' => " AND {$col} = ?", 'params' => [$aid]];
+}
+

@@ -813,6 +813,122 @@ if ($doc === 'receipt') {
       <div class="sig-row"><div>Driver Signature</div><div>Transport Coordinator</div></div>
     </div>
     <?php $bodyHtml = ob_get_clean();
+} elseif ($doc === 'branches') {
+    if (($user['role'] ?? '') !== 'super_admin') {
+        http_response_code(403);
+        exit('Access denied.');
+    }
+    $month = current_month();
+    $branchesList = all_branches(false);
+    $totInc = 0.0; $totExp = 0.0; $totArr = 0.0; $totStd = 0;
+    $rows = [];
+    foreach ($branchesList as $b) {
+        $bid = (int) $b['id'];
+        $s1 = $pdo->prepare("SELECT COUNT(*) FROM students WHERE branch_id = ? AND status = 'Active'");
+        $s1->execute([$bid]);
+        $act = (int) $s1->fetchColumn();
+        $s2 = $pdo->prepare("SELECT COALESCE(SUM(CASE WHEN (total_fee - discount - paid) > 0 THEN (total_fee - discount - paid) ELSE 0 END), 0) FROM students WHERE branch_id = ? AND status != 'Dropped'");
+        $s2->execute([$bid]);
+        $arr = (float) $s2->fetchColumn();
+        $s3 = $pdo->prepare('SELECT tx_type, COALESCE(SUM(amount),0) AS tot FROM transactions WHERE branch_id = ? AND tx_date LIKE ? GROUP BY tx_type');
+        $s3->execute([$bid, $month . '%']);
+        $inc = 0.0; $exp = 0.0;
+        foreach ($s3->fetchAll() as $tr) {
+            if ($tr['tx_type'] === 'income') $inc = (float) $tr['tot'];
+            else $exp = (float) $tr['tot'];
+        }
+        $rows[] = ['b' => $b, 'act' => $act, 'arr' => $arr, 'inc' => $inc, 'exp' => $exp];
+        $totStd += $act; $totArr += $arr; $totInc += $inc; $totExp += $exp;
+    }
+    $title = 'Multi-Branch Executive Report — ' . $month;
+    ob_start(); ?>
+    <div class="doc-box">
+      <div class="doc-header">
+        <img src="<?= e($settings['logo']) ?>" alt="" class="logo">
+        <div><h1><?= e($settings['name']) ?></h1><p><?= e($settings['address']) ?> · <?= e($settings['mobile']) ?></p></div>
+        <div class="badge">MULTI-BRANCH REPORT</div>
+      </div>
+      <div class="meta-grid">
+        <div><span>Reporting Month:</span> <strong class="mono"><?= e($month) ?></strong></div>
+        <div><span>Total Campuses:</span> <strong><?= e(count($branchesList)) ?></strong></div>
+        <div><span>Network Active Students:</span> <strong><?= e($totStd) ?></strong></div>
+        <div><span>Network Net Cashflow:</span> <strong><?= e(fmt_rs($totInc - $totExp)) ?></strong></div>
+      </div>
+      <table class="tbl">
+        <thead><tr><th>Code</th><th>Branch</th><th>Manager</th><th class="num">Active Std.</th><th class="num">Income</th><th class="num">Expense</th><th class="num">Arrears</th></tr></thead>
+        <tbody>
+          <?php foreach ($rows as $r): ?>
+            <tr>
+              <td class="mono"><?= e($r['b']['branch_code']) ?></td>
+              <td><strong><?= e($r['b']['name']) ?></strong><?= (int) ($r['b']['is_head_office'] ?? 0) === 1 ? ' (HQ)' : '' ?></td>
+              <td><?= e($r['b']['manager_name'] ?: '—') ?></td>
+              <td class="num"><?= e($r['act']) ?></td>
+              <td class="num"><?= e(fmt_rs($r['inc'])) ?></td>
+              <td class="num"><?= e(fmt_rs($r['exp'])) ?></td>
+              <td class="num"><?= e(fmt_rs($r['arr'])) ?></td>
+            </tr>
+          <?php endforeach; ?>
+        </tbody>
+        <tfoot>
+          <tr>
+            <th colspan="3">Network Consolidated Totals</th>
+            <th class="num"><?= e($totStd) ?></th>
+            <th class="num"><?= e(fmt_rs($totInc)) ?></th>
+            <th class="num"><?= e(fmt_rs($totExp)) ?></th>
+            <th class="num"><?= e(fmt_rs($totArr)) ?></th>
+          </tr>
+        </tfoot>
+      </table>
+      <div class="sig-row"><div>Finance Controller</div><div>Director / Principal</div></div>
+    </div>
+    <?php $bodyHtml = ob_get_clean();
+} elseif ($doc === 'transfer') {
+    if ($isStudent) {
+        http_response_code(403);
+        exit('Access denied.');
+    }
+    if (($user['role'] ?? '') !== 'super_admin' && !has_perm($user, 'studentsRead')) {
+        http_response_code(403);
+        exit('Access denied.');
+    }
+    $tStmt = $pdo->prepare(
+        'SELECT t.*, s.name AS student_name, s.fname, s.category, s.phone
+         FROM branch_transfers t
+         LEFT JOIN students s ON s.id = t.student_id
+         WHERE t.id = ? LIMIT 1'
+    );
+    $tStmt->execute([$id]);
+    $trf = $tStmt->fetch();
+    if (!$trf) {
+        http_response_code(404);
+        exit('Transfer record not found.');
+    }
+    $title = 'Branch Transfer Certificate — ' . $trf['transfer_no'];
+    ob_start(); ?>
+    <div class="doc-box" style="max-width:620px">
+      <div class="doc-header">
+        <img src="<?= e($settings['logo']) ?>" alt="" class="logo">
+        <div><h1><?= e($settings['name']) ?></h1><p><?= e($settings['address']) ?> · <?= e($settings['mobile']) ?></p></div>
+        <div class="badge">TRANSFER SLIP</div>
+      </div>
+      <div class="meta-grid">
+        <div><span>Transfer No:</span> <strong class="mono"><?= e($trf['transfer_no']) ?></strong></div>
+        <div><span>Transfer Date:</span> <strong class="mono"><?= e($trf['transfer_date']) ?></strong></div>
+        <div><span>Student Name:</span> <strong><?= e($trf['student_name'] ?: '#' . $trf['student_id']) ?></strong></div>
+        <div><span>Guardian:</span> <strong><?= e($trf['fname'] ?? '—') ?></strong></div>
+        <div><span>Course:</span> <strong><?= e($trf['category'] ?? '—') ?></strong></div>
+        <div><span>Phone:</span> <strong class="mono"><?= e($trf['phone'] ?? '—') ?></strong></div>
+        <div><span>From Branch:</span> <strong><?= e(branch_name((int) $trf['from_branch_id'])) ?></strong></div>
+        <div><span>To Branch:</span> <strong><?= e(branch_name((int) $trf['to_branch_id'])) ?></strong></div>
+      </div>
+      <p style="font-size:13.5px;margin:12px 0"><strong>Reason:</strong> <?= e($trf['reason'] ?: 'Inter-branch campus transfer') ?></p>
+      <?php if (!empty($trf['note'])): ?>
+        <p style="font-size:12.5px;color:#475569"><strong>Note:</strong> <?= e($trf['note']) ?></p>
+      <?php endif; ?>
+      <p style="font-size:12px;color:#475569"><strong>Processed By:</strong> <?= e($trf['transferred_by']) ?> &nbsp;·&nbsp; <strong>Status:</strong> <?= e($trf['status']) ?></p>
+      <div class="sig-row"><div>Releasing Campus</div><div>Receiving Campus</div></div>
+    </div>
+    <?php $bodyHtml = ob_get_clean();
 } else {
     http_response_code(400);
     exit('Unknown printable document.');

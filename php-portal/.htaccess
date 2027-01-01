@@ -1,6 +1,6 @@
 Options -Indexes
 
-<FilesMatch "^(\.env|\.env\.example|config\.php|db\.php|actions\.php|views_main\.php|views_ops\.php|views_adv\.php|views_ent\.php|views_cms\.php|views_pro\.php|views_suite\.php|qa_check\.php|schema\.mysql\.sql)$">
+<FilesMatch "^(\.env|\.env\.example|config\.php|db\.php|actions\.php|views_main\.php|views_ops\.php|views_adv\.php|views_ent\.php|views_cms\.php|views_pro\.php|views_suite\.php|views_branches\.php|qa_check\.php|schema\.mysql\.sql)$">
     <IfModule mod_authz_core.c>
         Require all denied
     </IfModule>

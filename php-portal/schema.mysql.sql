@@ -627,4 +627,35 @@ CREATE TABLE IF NOT EXISTS guardian_logs (
   log_date VARCHAR(20) NOT NULL
 ) ENGINE=InnoDB;
 
+-- Multi-Branch System (note: db.php also auto-adds branch_id INT NOT NULL DEFAULT 1
+-- to users, students, inquiries, fee_payments, transactions, batches, staff_profiles,
+-- assets, store_items, transport_routes, gate_passes, and exam_schedules on first run).
+CREATE TABLE IF NOT EXISTS branches (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  branch_code VARCHAR(30) NOT NULL UNIQUE,
+  name VARCHAR(150) NOT NULL,
+  city VARCHAR(80) DEFAULT '',
+  address VARCHAR(255) DEFAULT '',
+  phone VARCHAR(40) DEFAULT '',
+  email VARCHAR(140) DEFAULT '',
+  manager_name VARCHAR(120) DEFAULT '',
+  opening_hours VARCHAR(120) DEFAULT 'Mon–Sat · 8:00 AM – 6:00 PM',
+  status VARCHAR(20) NOT NULL DEFAULT 'Active',
+  is_head_office TINYINT(1) NOT NULL DEFAULT 0,
+  monthly_target_revenue DECIMAL(12,2) NOT NULL DEFAULT 0,
+  notes TEXT,
+  created_at VARCHAR(30) NOT NULL
+) ENGINE=InnoDB;
 
+CREATE TABLE IF NOT EXISTS branch_transfers (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  transfer_no VARCHAR(40) NOT NULL UNIQUE,
+  student_id INT NOT NULL,
+  from_branch_id INT NOT NULL,
+  to_branch_id INT NOT NULL,
+  transfer_date VARCHAR(20) NOT NULL,
+  reason TEXT,
+  transferred_by VARCHAR(120) NOT NULL,
+  status VARCHAR(20) NOT NULL DEFAULT 'Completed',
+  note TEXT
+) ENGINE=InnoDB;
