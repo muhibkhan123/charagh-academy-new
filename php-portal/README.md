@@ -34,6 +34,7 @@ A complete, standalone **PHP 8+ (PDO)** edition of **The Charagh Academy Portal*
   - **Public Website CMS & Live Academy Website (`website.php`)** shown by default on `/` (`index.php`), with hero/theme controls, custom SEO pages (`website.php?page=slug`), live courses & events, photo gallery (`uploads/gallery/`), testimonials, FAQ accordions, and CSRF + rate-limited contact inbox with 1-click conversion to Admissions inquiries
   - **Separated Login Security:** teal header **CMS Login** button (`index.php?login=cms`) accepts only **student & teacher** accounts, while the subtle **footer lock icon** (`index.php?login=admin`, `noindex, nofollow`) accepts only **super_admin** accounts — both with CSRF and brute-force lockout protection
   - **Campus Kiosk Manager & Display Terminal (`kiosk.php`)** with scheduled TV digital signage slides, scrolling ticker, live timetable panel, dark/light themes, and optional PIN-protected **Student Self Check-In (`kiosk.php?mode=checkin`)** with automatic Late detection
+  - **PHP Backend API Documentation (`api-docs.php`)** restricted to `super_admin` accounts — searchable, dark-mode-ready reference covering Authentication/RBAC, Student Management, Fee Collection, Attendance, AJAX/Exports, and Public endpoints with parameter tables and copyable cURL examples
   - Apache `.htaccess` hardening and PWA `manifest.json`
 
 ## Quick Run (Local PHP CLI — SQLite)

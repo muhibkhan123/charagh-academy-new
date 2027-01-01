@@ -241,36 +241,69 @@ function handle_post_action(): void
         redirect('index.php?tab=dashboard');
     }
 
-    // --- AUTH (separated CMS [student/teacher] & Admin [super_admin] routes with brute-force rate limiting) ---
-    if ($action === 'login') {
-        $loginScope = ($_POST['login_scope'] ?? '') === 'admin' ? 'admin' : 'cms';
+    // --- AUTH (strictly isolated CMS [student/teacher] & Admin [super_admin] routes) ---
+    if ($action === 'login_cms' || $action === 'login_admin') {
+        $routeMode = (string) ($_GET['login'] ?? '');
+        $loginScope = $action === 'login_admin' ? 'admin' : 'cms';
         $loginRedirect = 'index.php?login=' . $loginScope;
+
+        // Block mismatched URL route vs POST action (prevents hidden-field tampering)
+        if ($routeMode !== $loginScope) {
+            flash('Invalid sign-in route.', 'error');
+            redirect('index.php?login=' . ($routeMode === 'admin' ? 'admin' : 'cms'));
+        }
+
         $username = strtolower(trim((string) ($_POST['username'] ?? '')));
         $password = (string) ($_POST['password'] ?? '');
         if ($username !== '' && is_login_locked($username)) {
             flash('Too many failed sign-in attempts. Please wait 10 minutes and try again.', 'error');
             redirect($loginRedirect);
         }
+
         $stmt = $pdo->prepare('SELECT * FROM users WHERE LOWER(username) = ? AND active = 1 LIMIT 1');
         $stmt->execute([$username]);
         $user = $stmt->fetch();
+        $role = $user ? strtolower(trim((string) ($user['role'] ?? ''))) : '';
         $roleAllowed = $user && (
-            ($loginScope === 'cms' && in_array((string) $user['role'], ['student', 'teacher'], true)) ||
-            ($loginScope === 'admin' && (string) $user['role'] === 'super_admin')
+            ($loginScope === 'cms' && in_array($role, ['student', 'teacher'], true)) ||
+            ($loginScope === 'admin' && $role === 'super_admin')
         );
-        if (!$user || !$roleAllowed || !password_verify($password, (string) $user['password_hash'])) {
+
+        $passOk = $user && password_verify($password, (string) $user['password_hash']);
+        if (!$user || !$passOk || !$roleAllowed) {
             if ($username !== '') {
                 record_failed_login($username);
             }
-            flash($loginScope === 'cms' ? 'Invalid student or teacher credentials.' : 'Invalid admin credentials.', 'error');
+            if ($passOk && !$roleAllowed) {
+                flash(
+                    $loginScope === 'cms'
+                        ? 'Admin accounts cannot sign in here. Please use the lock icon in the footer.'
+                        : 'Student and teacher accounts cannot sign in here. Please use CMS Login.',
+                    'error'
+                );
+            } else {
+                flash(
+                    $loginScope === 'cms'
+                        ? 'Invalid student or teacher username or password.'
+                        : 'Invalid admin username or password.',
+                    'error'
+                );
+            }
             redirect($loginRedirect);
         }
+
         clear_failed_logins($username);
         session_regenerate_id(true);
         $_SESSION['user_id'] = (int) $user['id'];
         log_activity('Signed into portal (' . $loginScope . ').', 'success', $user['username']);
         flash('Welcome back, ' . $user['name'] . '.', 'success');
-        redirect('index.php?tab=' . ($user['role'] === 'student' ? 'student_portal' : 'dashboard'));
+        redirect('index.php?tab=' . ($role === 'student' ? 'student_portal' : 'dashboard'));
+    }
+
+    // Explicitly reject any legacy/unscoped login POST
+    if ($action === 'login') {
+        flash('Please use the CMS Login button or footer Admin lock icon to sign in.', 'error');
+        redirect('website.php');
     }
 
     if ($action === 'logout') {

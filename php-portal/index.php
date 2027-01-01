@@ -270,21 +270,23 @@ if ($user) {
     </div>
   </div>
 <?php elseif (!$user): ?>
-  <?php $isAdminLogin = ($loginMode === 'admin'); ?>
+  <?php
+  $isAdminLogin = ($loginMode === 'admin');
+  $loginLogo = (is_file(__DIR__ . '/assets/logo-192.png') && $settings['logo'] === 'assets/logo.png') ? 'assets/logo-192.png' : $settings['logo'];
+  ?>
   <div class="auth-wrap">
     <div class="auth-card">
       <div class="auth-brand">
-        <img src="<?= e($settings['logo']) ?>" alt="Academy Logo">
+        <img src="<?= e($loginLogo) ?>" alt="<?= e($settings['name']) ?> logo" width="64" height="64" fetchpriority="high" decoding="async">
         <h1><?= e($settings['name']) ?></h1>
         <p class="muted sm"><?= $isAdminLogin ? 'Administrator Access Only' : 'Student &amp; Teacher CMS Login' ?></p>
       </div>
       <?php foreach ($flashes as $f): ?>
-        <div class="flash flash-<?= e($f['type']) ?>"><?= e($f['text']) ?></div>
+        <div class="flash flash-<?= e($f['type']) ?>" role="alert"><?= e($f['text']) ?></div>
       <?php endforeach; ?>
-      <form method="post" class="stack">
+      <form method="post" action="index.php?login=<?= $isAdminLogin ? 'admin' : 'cms' ?>" class="stack">
         <?= csrf_field() ?>
-        <input type="hidden" name="action" value="login">
-        <input type="hidden" name="login_scope" value="<?= $isAdminLogin ? 'admin' : 'cms' ?>">
+        <input type="hidden" name="action" value="<?= $isAdminLogin ? 'login_admin' : 'login_cms' ?>">
         <label style="display:flex;flex-direction:column;gap:4px;font-size:12px;font-weight:700">
           <?= $isAdminLogin ? 'Admin Username' : 'Student / Teacher Username' ?>
           <input type="text" name="username" required autofocus autocomplete="username" placeholder="<?= $isAdminLogin ? 'Enter admin username' : 'e.g. std_1 or teacher username' ?>">
@@ -293,7 +295,7 @@ if ($user) {
           Password
           <input type="password" name="password" required autocomplete="current-password">
         </label>
-        <button type="submit" class="btn <?= $isAdminLogin ? 'btn-primary' : '' ?>" style="justify-content:center;padding:11px<?= $isAdminLogin ? '' : ';background:#0d9488;color:#fff' ?>"><?= $isAdminLogin ? 'Secure Admin Sign In' : 'Sign In to CMS Portal' ?></button>
+        <button type="submit" class="btn <?= $isAdminLogin ? 'btn-primary' : '' ?>" style="justify-content:center;padding:11px<?= $isAdminLogin ? '' : ';background:#0f766e;color:#fff' ?>"><?= $isAdminLogin ? 'Secure Admin Sign In' : 'Sign In to CMS Portal' ?></button>
       </form>
       <p class="muted xs center" style="margin-top:14px">
         <a href="website.php" class="link-sm">← Back to Website</a>
@@ -341,6 +343,9 @@ if ($user) {
             <?php if ($bCount > 0): ?><span class="nav-badge"><?= e($bCount) ?></span><?php endif; ?>
           </a>
         <?php endforeach; ?>
+        <?php if ($user['role'] === 'super_admin'): ?>
+          <a href="api-docs.php"><span>API Docs</span></a>
+        <?php endif; ?>
       </nav>
       <div class="side-foot">
         <div style="font-weight:700;color:#fff"><?= e($user['name']) ?></div>
